@@ -91,8 +91,9 @@ EOF
 
 main_packages(){
 	succ_echo "installing main apps..."
+	# batcat is just bat in fedora
 	DNF_PACKAGES="\
-inotify-tools xmlstarlet xterm tmux lynx \
+inotify-tools xmlstarlet xterm tmux lynx bat \
 toilet cmatrix sl vim-common neovim \
 firefox chromium steam gimp krita \
 vlc kate fastfetch java-17-openjdk-devel \
@@ -105,7 +106,7 @@ audacity clementine ffmpegthumbnailer \
 gperftools valgrind perf hotspot iperf3 VirtualBox \
 kchmviewer xdotool \
 uboot-tools dtc \
-tldr sshpass \
+tldr sshpass nnn \
 "
 
 	sudo dnf install obs-studio -y --allowerasing
