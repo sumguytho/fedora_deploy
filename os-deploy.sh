@@ -87,9 +87,9 @@ inotify-tools xmlstarlet xterm tmux lynx bat \
 toilet cmatrix sl vim-common neovim \
 firefox chromium steam gimp krita \
 vlc kate hyfetch openjdk-17-jdk \
-openjdk-11-jdk \
+openjdk-11-jdk openjdk-21-jdk \
 ddd graphviz filelight \
-python3-pip npm \
+python3-pip pipx npm \
 qtcreator fish inxi cpu-x sqlitebrowser \
 okteta rubygems strace keepassxc \
 audacity clementine ffmpegthumbnailer \
@@ -99,6 +99,7 @@ device-tree-compiler u-boot-tools \
 tldr sshpass nnn \
 linux-tools-common linux-tools-generic \
 tor obfs4proxy \
+rar unrar autokey-qt \
 "
 	# possibly requires additional repos depending on distro
 	REPO_PACKAGES="\
@@ -117,9 +118,6 @@ telegram codium doublecmd-qt torbrowser-launcher \
 
 	succ_echo "installing npm packages..."
 	sudo npm install -g http-proxy-to-socks
-
-	succ_echo "installing pip..."
-	sudo apt install -y python3-pip
 
 	succ_echo "installing virtualenv..."
 	sudo apt install -y python3-virtualenv
@@ -374,13 +372,16 @@ rar_unrar(){
 # https://github.com/autokey/autokey
 autokey(){
 	succ_echo "Installing autokey..."
-	if pip freeze | grep autokey >/dev/null; then
+	# http://stackoverflow.com/questions/61285415/ddg#62510708
+	sudo apt install build-essential libdbus-glib-1-dev libgirepository1.0-dev
+	if pipx list | grep autokey >/dev/null; then
 		succ_echo "autokey is already installed, skipping..."
 		return
 	fi
-	pip3 install autokey
-	pip3 install qscintilla pyqt5
-	sudo dnf install wmctrl -y
+	pipx install autokey
+	pipx inject autokey qscintilla pyqt5
+	pipx inject autokey dbus-python pyasyncore
+	sudo apt install wmctrl -y
 }
 
 ghidra(){
@@ -397,9 +398,10 @@ ghidra(){
 		succ_echo "ghidra is already installed, skipping..."
 		return
 	fi
-	cp -r $TMP_DIR/$GHIDRA_ZIP_BASENAME/$GHIDRA_BASENAME ~/Apps/
 	export GHIDRA_PATH=$HOME/Apps/$GHIDRA_BASENAME
+	mkdir -p ~/.local/share/applications
 	cat $GHIDRA_TEMPL | envsubst > ~/.local/share/applications/$(basename $GHIDRA_TEMPL)
+	cp -r $TMP_DIR/$GHIDRA_ZIP_BASENAME/$GHIDRA_BASENAME ~/Apps/
 }
 
 umlet(){
@@ -413,16 +415,15 @@ umlet(){
 	fi
 	cp -r $TMP_DIR/$UMLET_ZIP_BASE/$UMLET_BASE ~/Apps/
 	
-	JAVA_DIR=/usr/lib/jvm/java-11-openjdk
 	EXECP=$(echo $HOME/Apps/$UMLET_BASE/umlet.sh | sed 's|/|\\/|g')
 	sed -i "s/^Exec=.*/Exec=$EXECP/g" $HOME/Apps/$UMLET_BASE/umlet.desktop
 	
 	IMGP=$(echo $HOME/Apps/$UMLET_BASE/img/umlet_logo.png | sed 's|/|\\/|g')
 	sed -i "s/^Icon=.*/Icon=$IMGP/g" $HOME/Apps/$UMLET_BASE/umlet.desktop
 	
+	mkdir -p ~/.local/share/applications
 	cp ~/Apps/$UMLET_BASE/umlet.desktop ~/.local/share/applications/
 	chmod +x ~/Apps/$UMLET_BASE/umlet.sh
-	sed -i "/^_UMLET_HOME=.*/i export JAVA_HOME=$JAVA_DIR" $HOME/Apps/$UMLET_BASE/umlet.sh
 }
 
 eclipse_jdt(){
@@ -439,14 +440,15 @@ eclipse_jdt(){
 	export ECLIPSE_EXEC=$HOME/Apps/$ECLIPSE_BASE/eclipse
 	export ECLIPSE_ICON=$HOME/Apps/$ECLIPSE_BASE/icon.xpm
 	chmod +x $ECLIPSE_EXEC
+	mkdir -p ~/.local/share/applications
 	cat $ECLIPSE_TEMPL | envsubst > ~/.local/share/applications/$(basename $ECLIPSE_TEMPL)
 }
 
 # stuff that can't just be installed using package manager
 app_packages(){
 	mkdir -p ~/Apps
-	# rar_unrar
-	autokey
+	# rar and unrar are in apt # rar_unrar
+	# autokey in in apt for ubuntu # autokey
 	ghidra
 	umlet
 	eclipse_jdt
@@ -630,6 +632,33 @@ EOF
 	fi
 }
 
+# TODO
+java_home_conf() {
+	succ_echo "Adding default JAVA_HOME..."
+	targ_file=~/.bashrc.d/bash-tmux-tweak
+	if [ ! -e "$targ_file" ]; then
+		mkdir -p $(dirname $targ_file)
+		# https://unix.stackexchange.com/questions/43601/how-can-i-set-my-default-shell-to-start-up-tmux
+		cat >> $targ_file << EOF
+# bash-tmux-tweak
+if command -v tmux &> /dev/null && [ -n "\$PS1" ] && [[ ! "\$TERM" =~ screen ]] && [[ ! "\$TERM" =~ tmux ]] && [ -z "\$TMUX" ]; then
+  tmux
+fi
+EOF
+		chmod +x $targ_file
+	fi
+	succ_echo "Adding extra tmux configuration..."
+	targ_file="$HOME/.tmux.conf"
+	tmux_tag="#tmux-tweak"
+	if [ ! -e "$targ_file" ] || ! has_tag $targ_file $tmux_tag; then
+		# ${targ_file} just doesn't do it
+		cat >> ~/.tmux.conf << EOF
+$tmux_tag
+set -g display-panes-time 3000
+EOF
+	fi
+}
+
 # also handles stuff that depends on certain things being installed
 main_configs(){
 	file_associations_tweak
@@ -648,6 +677,9 @@ main_configs(){
 	sudo usermod -aG wireshark $USER
 }
 
+# I can't remember what this was supposed to do in fedora
+# but I do remember that some packages refused to be updated
+# in a single pass when conflicting dependencies were involved
 pip_pkg_update(){
 	succ_echo "updating pip packages..."
 	# https://stackoverflow.com/questions/2720014/how-to-upgrade-all-python-packages-with-pip
@@ -678,7 +710,7 @@ extra_pip_pkgs() {
 yt-dlp spotdl \
 "
 	succ_echo "installing extra pip packages..."
-	pip3 install ${PIP_PKGS}
+	pipx install ${PIP_PKGS}
 }
 
 succ_echo(){
@@ -722,6 +754,8 @@ source ./packages.env
 
 # different from distro to distro
 export QDBUS_BIN="qdbus"
+export DEBIAN_FRONTEND="noninteractive"
+
 export _KUBUVER="24.04"
 echo "This script is meant for Kubuntu ${_KUBUVER}, using it on any other distro isn't guaranteed to work."
 echo "This script assumes a fresh install and will override certain configs."
@@ -749,15 +783,15 @@ else
 		succ_echo "git isn't installed, installing it..."
 		sudo dnf install git -y
 	fi
-	if [ -z $COMMON_GIT_DIR ]; then
+	if [ -z $COMMON_GIT_DIR_NAME ]; then
 		GIT_BASE=$(basename $COMMON_GIT)
 		GIT_BASE=${GIT_BASE%.*}
-		export COMMON_GIT_DIR=$GIT_BASE
+		export COMMON_GIT_DIR_NAME=$GIT_BASE
 		succ_echo "no git clone dir provided, assuming '${GIT_BASE}'..."
 	fi
-	if [ ! -d $COMMON_GIT_DIR ]; then
-		succ_echo "directory '$COMMON_GIT_DIR' doesn't exist, cloning it..."
-		git clone $COMMON_GIT $COMMON_GIT_DIR
+	if [ ! -d $COMMON_GIT_DIR_NAME ]; then
+		succ_echo "directory '$COMMON_GIT_DIR_NAME' doesn't exist, cloning it..."
+		git clone $COMMON_GIT $COMMON_GIT_DIR_NAME
 	fi
 
 	mkdir -p $TMP_DIR
@@ -774,7 +808,6 @@ else
 		  repos
 		  main_packages
 		  app_packages
-		  pip_pkg_update
 		  extra_pip_pkgs
 		  main_configs
 		  visual
@@ -785,7 +818,6 @@ else
 		  repos
 		  main_packages
 		  app_packages
-		  pip_pkg_update
 		  extra_pip_pkgs
 		  ;;
 		--rm-cache)
