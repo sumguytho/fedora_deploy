@@ -1,13 +1,14 @@
 #!/bin/bash
 
-
+# downloads an archive / package / repository and saves
+# it to $TMP_DIR for later use
 assert_cached(){
 	basenm=`basename $1`
 	if [ -e $TMP_DIR/$basenm ]; then
 		return
 	fi
 	# https://stackoverflow.com/questions/965053/extract-filename-and-extension-in-bash
-	# exmpty extension defaults to git
+	# empty extension defaults to git
 	ext=$([[ "$basenm" = *.* ]] && echo ".${basenm##*.}" || echo '.git')
 	if echo "$1" | grep :// >/dev/null; then
 		if [ $ext = ".git" ]; then
@@ -38,6 +39,7 @@ assert_cached(){
 	mv $TMP_DIR/tmp_arch $TMP_DIR/$basenm
 }
 
+# creates a backup of specified file
 conf_backup(){
 	[ ! -e $1 ] && return
 	num=0
@@ -58,70 +60,78 @@ list_funcs(){
 }
 
 repos(){
-	succ_echo "installing RPM Fusion repositories..."
+	# double commander is available on apt without extra steps
+	# tor browser is available without extra steps
+	succ_echo "adding telegram repository..."
+	sudo add-apt-repository ppa:atareao/telegram -y
 
-	fusion_free="https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
-	fusion_nonfree="https://download1.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm"
-	assert_cached $fusion_free
-	assert_cached $fusion_nonfree
-	fusion_free_base=$(basename $fusion_free)
-	fusion_nonfree_base=$(basename $fusion_nonfree)
-	sudo dnf install $TMP_DIR/$fusion_free_base $TMP_DIR/$fusion_nonfree_base -y
-	succ_echo "installing third-party repositories..."
-	sudo dnf install fedora-workstation-repositories -y
-	succ_echo "adding double commander repository..."
-	sudo dnf config-manager --add-repo https://download.opensuse.org/repositories/home:Alexx2000/Fedora_${_FVER}/home:Alexx2000.repo
-	if [ ! "x$WITHOUT_TOR" = "xy" ]; then
-		succ_echo "adding tor repository..."
-		cat << EOF | sudo tee /etc/yum.repos.d/Tor.repo
-[tor]
-name=Tor for Fedora \$releasever - \$basearch
-baseurl=https://rpm.torproject.org/fedora/\$releasever/\$basearch
-enabled=1
-gpgcheck=1
-gpgkey=https://rpm.torproject.org/fedora/public_gpg.key
-cost=100
-EOF
-	fi
 	succ_echo "adding vs-codium repository..."
-	sudo rpmkeys --import https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/-/raw/master/pub.gpg
-	printf "[gitlab.com_paulcarroty_vscodium_repo]\nname=download.vscodium.com\nbaseurl=https://download.vscodium.com/rpms/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/-/raw/master/pub.gpg\nmetadata_expire=1h" | sudo tee /etc/yum.repos.d/vscodium.repo
-	echo ""
+	wget -qO - https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/raw/master/pub.gpg \
+    	| gpg --dearmor \
+    	| sudo dd of=/usr/share/keyrings/vscodium-archive-keyring.gpg
+	echo 'deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/vscodium-archive-keyring.gpg] https://download.vscodium.com/debs vscodium main' \
+    	| sudo tee /etc/apt/sources.list.d/vscodium.list
+
+	sudo apt update -y
 }
 
 main_packages(){
 	succ_echo "installing main apps..."
-	# batcat is just bat in fedora
-	DNF_PACKAGES="\
+	# batcat is just bat in package list
+	# fastfetch isn't available in apt, hyfetch is
+	# TODO:
+	# no gperftools, python3-tools in ubuntu
+	# how to install kvm and virtual manager
+	MAIN_PACKAGES="\
 inotify-tools xmlstarlet xterm tmux lynx bat \
 toilet cmatrix sl vim-common neovim \
 firefox chromium steam gimp krita \
-vlc kate fastfetch java-17-openjdk-devel \
-java-11-openjdk-devel doublecmd-qt tor obfs4 \
-python3-tools ddd graphviz filelight discord \
-telegram-desktop python3-pip torbrowser-launcher \
-qtcreator fish inxi cpu-x sqlitebrowser wireshark \
-codium okteta rubygems strace keepassxc \
+vlc kate hyfetch openjdk-17-jdk \
+openjdk-11-jdk \
+ddd graphviz filelight \
+python3-pip npm \
+qtcreator fish inxi cpu-x sqlitebrowser \
+okteta rubygems strace keepassxc \
 audacity clementine ffmpegthumbnailer \
-gperftools valgrind perf hotspot iperf3 VirtualBox \
-kchmviewer xdotool \
-uboot-tools dtc \
+valgrind hotspot \
+kchmviewer xdotool xautomation obs-studio \
+device-tree-compiler u-boot-tools \
 tldr sshpass nnn \
+linux-tools-common linux-tools-generic \
+tor obfs4proxy \
 "
+	# possibly requires additional repos depending on distro
+	REPO_PACKAGES="\
+telegram codium doublecmd-qt torbrowser-launcher \
+"
+	# TODO: unresolved: discord
 
-	sudo dnf install obs-studio -y --allowerasing
-	if [ ! "x$WITHOUT_TOR" = "xy" ]; then
-		DNF_PACKAGES="$DNF_PACKAGES torbrowser-launcher"
-	fi
-	sudo dnf install $DNF_PACKAGES -y
-	npm install -g http-proxy-to-socks
-	sudo dnf group install Multimedia -y
+	# TODO: iperf3, wireshark requires choice
+	# TODO: figure out discord
+
+	succ_echo "installing main packages..."
+	sudo apt install $MAIN_PACKAGES -y
+
+	succ_echo "installing packages behind thirdparty repos..."
+	sudo apt install $REPO_PACKAGES -y
+
+	succ_echo "installing npm packages..."
+	sudo npm install -g http-proxy-to-socks
+
 	succ_echo "installing pip..."
-	python3 -m pip install --upgrade pip
+	sudo apt install -y python3-pip
+
 	succ_echo "installing virtualenv..."
-	pip3 install --user virtualenv
+	sudo apt install -y python3-virtualenv
+
 	succ_echo "installing tmuxinator ruby gem..."
-	gem install tmuxinator
+	sudo gem install tmuxinator
+}
+
+# updates all system packages and repositories
+full_update() {
+	sudo apt update -y
+	sudo apt upgrade -y
 }
 
 layouts(){
@@ -134,6 +144,7 @@ layouts(){
 	kwriteconfig5 --file kxkbrc --group Layout --key Options 'grp:lalt_lshift_toggle'
 }
 
+# not using this anymore
 numlock(){
 	succ_echo "enabling numlock on startup..."
 	sudo sed -i '/\[General\]/a Numlock=on' /etc/sddm.conf
@@ -148,12 +159,12 @@ wallpaper(){
 	sudo chmod 777 $WALLP_TARG
 	rm -f ~/Pictures/wallpapers/$WALLP_BASE
 	ln -s $WALLP_TARG ~/Pictures/wallpapers/
-	qdbus-qt6 org.kde.plasmashell /PlasmaShell evaluateScript "$(cat wallp-script.js | envsubst)"
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(cat wallp-script.js | envsubst)"
 }
 
 kicker(){
 	succ_echo "replacing kickoff widget with kicker..."
-	qdbus-qt6 org.kde.plasmashell /PlasmaShell evaluateScript "$(<kicker-script.js)"
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(<kicker-script.js)"
 	
 	UNNECESSARY_ARR=(\
 		applications:org.kde.dolphin.desktop \
@@ -165,7 +176,7 @@ kicker(){
 	for res in ${UNNECESSARY_ARR[*]}
 	do
 		succ_echo -e "\t $res"
-		qdbus-qt6 org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
+		$QDBUS_BIN org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
 			"org.kde.plasma.favorites.applications" "$res" ":any"
 	done
 }
@@ -246,7 +257,7 @@ konsole_tweaks(){
 
 clock_tweak(){
 	succ_echo "changing digital clock datetime format..."
-	qdbus-qt6 org.kde.plasmashell /PlasmaShell evaluateScript "$(cat date-format-script.js)"
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(cat date-format-script.js)"
 }
 
 locale_tweak(){
@@ -262,17 +273,17 @@ cursor_tweak(){
 
 gtk_theme_tweak(){
 	succ_echo "changing gtk theme..."
-	qdbus-qt6 org.kde.GtkConfig /GtkConfig setGtkTheme 'Breeze'
+	$QDBUS_BIN org.kde.GtkConfig /GtkConfig setGtkTheme 'Breeze'
 }
 
 showdesktop_tweak(){
 	succ_echo "changing show desktop to minimize..."
-	qdbus-qt6 org.kde.plasmashell /PlasmaShell evaluateScript "$(cat minimize-scipt.js)"
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(cat minimize-scipt.js)"
 }
 
 panel_reorder_tweak(){
 	succ_echo "changing panel applets order..."
-	qdbus-qt6 org.kde.plasmashell /PlasmaShell evaluateScript "$(cat reorder-script.js)"
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(cat reorder-script.js)"
 }
 
 preview_delay_tweak(){
@@ -309,8 +320,6 @@ shell_prompt_format(){
 	PS1="\n\[${BoldGreen}\]\u\[${TextReset}\]\[${Gray}\]@\[${TextReset}\]\[${BoldBlue}\]\h\[${TextReset}\]\[${Gray}\] \t \[${TextReset}\]\[${BoldCyan}\]\w\[${TextReset}\]\[${White}\] \[${TextReset}\]\n$ "
 	sed -i "s/^PS1=.*//g" ~/.bashrc
 	echo "PS1=\"$PS1\"" | tee -a ~/.bashrc
-	sed -i "s/^unset command_not_found_handle*//g" ~/.bashrc
-	echo "unset command_not_found_handle" | tee -a ~/.bashrc
 }
 
 screensaving_tweaks(){
@@ -326,7 +335,6 @@ screensaving_tweaks(){
 }
 
 visual(){
-	numlock
 	layouts
 	locale_tweak
 	wallpaper
@@ -434,7 +442,7 @@ eclipse_jdt(){
 	cat $ECLIPSE_TEMPL | envsubst > ~/.local/share/applications/$(basename $ECLIPSE_TEMPL)
 }
 
-# stuff that is more than just 'dnf install'
+# stuff that can't just be installed using package manager
 app_packages(){
 	mkdir -p ~/Apps
 	# rar_unrar
@@ -466,18 +474,18 @@ file_associations_tweak(){
 
 icontasks_tweak(){
 	succ_echo "changing pinned apps in taskbar..."
-	qdbus-qt6 org.kde.plasmashell /PlasmaShell evaluateScript "$(<icontasks-script.js)"
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(<icontasks-script.js)"
 }
 
 postinstall_cleanup(){
 	succ_echo "unlinking kate from favourites..."
-	qdbus-qt6 org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
+	$QDBUS_BIN org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
 		"org.kde.plasma.favorites.applications" "org.kde.kate.desktop" ":any"
 	succ_echo "unlinking kwrite from favourites..."
-	qdbus-qt6 org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
+	$QDBUS_BIN org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
 		"org.kde.plasma.favorites.applications" "org.kde.kwrite.desktop" ":any"
 	succ_echo "linking system monitor to favorites..."
-	qdbus-qt6 org.kde.ActivityManager /ActivityManager/Resources/Linking LinkResourceToActivity \
+	$QDBUS_BIN org.kde.ActivityManager /ActivityManager/Resources/Linking LinkResourceToActivity \
 		"org.kde.plasma.favorites.applications" "applications:org.kde.plasma-systemmonitor" ":any"
 	succ_echo "removing gambas3 desktop file..."
 	sudo rm -f /usr/share/applications/gambas3.desktop
@@ -555,9 +563,9 @@ desktop_icons() {
 	ln -s $HOME ~/Desktop/$USER
 	ln -s / ~/Desktop/root
 	ATTEMPTS=5
-	DESKTOP_ID=$(qdbus-qt6 org.kde.plasmashell /PlasmaShell evaluateScript "print(desktops()[0].id)")
+	DESKTOP_ID=$($QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "print(desktops()[0].id)")
 	while [ $ATTEMPTS -gt 0 ]; do
-		qdbus-qt6 org.kde.plasmashell /PlasmaShell evaluateScript "$(cat deskpos-script.js)"
+		$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(cat deskpos-script.js)"
 		# the config isn't adjusted fast enough after creating links
 		# after it ajdusts it can overwrite changes made by plasma script
 		sleep 2
@@ -712,8 +720,10 @@ export LOCKSE_TARG=$(echo $LOCKS_TARG | sed 's|/|\\/|g')
 
 source ./packages.env
 
-export _FVER=40
-echo "This script is meant for Fedora Workstation ${_FVER} KDE spin, using it on any other distro isn't guaranteed to work."
+# different from distro to distro
+export QDBUS_BIN="qdbus"
+export _KUBUVER="24.04"
+echo "This script is meant for Kubuntu ${_KUBUVER}, using it on any other distro isn't guaranteed to work."
 echo "This script assumes a fresh install and will override certain configs."
 
 if [ $# -le 0 ]; then
@@ -755,12 +765,12 @@ else
 	for i in "$@"; do
 	  case $i in
 	  	--base)
-		  sudo dnf update -y
+		  full_update
 		  repos
 		  main_packages
 		;;
 		--all)
-		  sudo dnf update -y
+		  full_update
 		  repos
 		  main_packages
 		  app_packages
@@ -771,7 +781,7 @@ else
 		  succ_echo "a reboot is required for some changes to take effect..."
 		  ;;
 		--all-packages)
-		  sudo dnf update -y
+		  full_update
 		  repos
 		  main_packages
 		  app_packages
