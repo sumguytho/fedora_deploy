@@ -8,4 +8,4 @@ panels()[0].widgets().forEach(widg => {
 });
 // https://github.com/KDE/plasma-workspace/blob/master/applets/digital-clock/package/contents/ui/DigitalClock.qml
 // for the origin of 2 in showSeconds
-// I want to insert some derogatoy words here
+// I want to insert some derogatory words here

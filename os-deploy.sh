@@ -82,6 +82,7 @@ main_packages(){
 	# TODO:
 	# no gperftools, python3-tools in ubuntu
 	# how to install kvm and virtual manager
+	# qdbusviewer comes from qttools5-dev-tools
 	MAIN_PACKAGES="\
 inotify-tools xmlstarlet xterm tmux lynx bat \
 toilet cmatrix sl vim-common neovim \
@@ -100,13 +101,12 @@ tldr sshpass nnn \
 linux-tools-common linux-tools-generic \
 tor obfs4proxy \
 rar unrar autokey-qt \
+qttools5-dev-tools \
 "
 	# possibly requires additional repos depending on distro
 	REPO_PACKAGES="\
 telegram codium doublecmd-qt torbrowser-launcher \
 "
-	# TODO: unresolved: discord
-
 	# TODO: iperf3, wireshark requires choice
 	# TODO: figure out discord
 
@@ -142,12 +142,9 @@ layouts(){
 	kwriteconfig5 --file kxkbrc --group Layout --key Options 'grp:lalt_lshift_toggle'
 }
 
-# not using this anymore
-numlock(){
-	succ_echo "enabling numlock on startup..."
-	sudo sed -i '/\[General\]/a Numlock=on' /etc/sddm.conf
-	# 0 means on, that's so awesome...
-	kwriteconfig5 --file kcminputrc --group Keyboard --key NumLock '0'
+# some things require this guid now
+get_kactivity() {
+	kactivities-cli --current-activity | awk '{ print $2; }'
 }
 
 wallpaper(){
@@ -169,7 +166,8 @@ kicker(){
 		applications:org.kde.konsole.desktop \
 		applications:org.kde.kontact.desktop \
 		preferred://browser \
-		)
+		applications:org.kde.kate.desktop \
+	)
 	succ_echo "unlinking unnecessary resources from favourites:"
 	for res in ${UNNECESSARY_ARR[*]}
 	do
@@ -210,7 +208,10 @@ sddm_bg(){
 	sudo chmod 777 $LOCKS_TARG
 	rm -f ~/Pictures/wallpapers/$LOCKS_BASE
 	ln -s $LOCKS_TARG ~/Pictures/wallpapers/
-	sudo sed -i "s/^background=.*/background=$LOCKSE_TARG/g" /usr/share/sddm/themes/01-breeze-fedora/theme.conf.user
+	sudo sed -i "s/^background=.*/background=$LOCKSE_TARG/g" /usr/share/sddm/themes/breeze/theme.conf
+	succ_echo "changing sddm theme to breeze..."
+	sudo touch /etc/sddm.conf.d/kde_settings.conf
+	sudo sudo kwriteconfig5 --file /etc/sddm.conf.d/kde_settings.conf --group Theme --key Current "breeze"
 }
 
 sddm_cursor(){
@@ -218,10 +219,15 @@ sddm_cursor(){
 	sudo kwriteconfig5 --file /etc/sddm.conf --group Theme --key CursorTheme "Breeze_Snow"
 }
 
+sddm_tm_fmt(){
+	succ_echo "changing sddm time format to also show seconds..."
+	sudo sed -i "s/Qt.formatTime(timeSource.data\[\"Local\"\]\[\"DateTime\"\])/Qt.formatTime(timeSource.data\[\"Local\"\]\[\"DateTime\"\], \"hh:mm:ss\")/g" /usr/share/sddm/themes/breeze/components/Clock.qml
+}
+
 sddm_tweaks(){
 	sddm_bg
 	sddm_cursor
-	# sddm time now shows seconds and there is no Clock.qml anymore
+	sddm_tm_fmt
 }
 
 lock_bg(){
@@ -237,20 +243,9 @@ konsole_theme(){
 	kwriteconfig5 --file konsolerc --group 'Desktop Entry' --key DefaultProfile "$(basename $KONSOLE_PROFILE)"
 }
 
-konsole_toolbars(){
-	succ_echo "disabling konsole toolbars..."
-
-	# substituting xml files no longer works, they are just renamed to .backup files,
-	# just change state and hope that this blob doesn't contain something dangerously
-	# outdated, the next step is to switch to some other terminal
-	NO_TOOLSBARS_STATE="AAAA/wAAAAD9AAAAAQAAAAAAAAAAAAAAAPwCAAAAAvsAAAAiAFEAdQBpAGMAawBDAG8AbQBtAGEAbgBkAHMARABvAGMAawAAAAAA/////wAAAXwBAAAD+wAAABwAUwBTAEgATQBhAG4AYQBnAGUAcgBEAG8AYwBrAAAAAAD/////AAABFQEAAAMAAAOPAAACKAAAAAQAAAAEAAAACAAAAAj8AAAAAQAAAAIAAAACAAAAFgBtAGEAaQBuAFQAbwBvAGwAQgBhAHIAAAAAAP////8AAAAAAAAAAAAAABwAcwBlAHMAcwBpAG8AbgBUAG8AbwBsAGIAYQByAAAAAAD/////AAAAAAAAAAA="
-	# I think I can get over whatever it looks like by default now
-	# kwriteconfig5 --file konsolerc --group MainWindow --key State "$NO_TOOLSBARS_STATE"
-}
-
 konsole_tweaks(){
 	konsole_theme
-	konsole_toolbars
+	# in kubuntu no toolbars are shown by default
 }
 
 clock_tweak(){
@@ -266,7 +261,7 @@ locale_tweak(){
 
 cursor_tweak(){
 	succ_echo "changing cursor pack..."
-	plasma-apply-cursortheme Breeze_Light
+	plasma-apply-cursortheme Breeze_Snow
 }
 
 gtk_theme_tweak(){
@@ -286,7 +281,7 @@ panel_reorder_tweak(){
 
 preview_delay_tweak(){
 	succ_echo "changing tooltip delay..."
-	# i guess that's the closest i can get to tooltip on click
+	# I guess that's the closest I can get to tooltip on click
 	kwriteconfig5 --file ~/.config/plasmarc --group PlasmaToolTips --key Delay 250
 }
 
@@ -308,28 +303,36 @@ kdewallet_tweak(){
 }
 
 shell_prompt_format(){
-	succ_echo "changing shell prompt format..."
-	TextReset="\e[0m"
-	Gray="\e[00;37m"
-	BoldCyan="\e[01;36m"
-	White="\e[01;37m"
-	BoldBlue="\e[01;34m"
-	BoldGreen="\e[01;32m"
-	PS1="\n\[${BoldGreen}\]\u\[${TextReset}\]\[${Gray}\]@\[${TextReset}\]\[${BoldBlue}\]\h\[${TextReset}\]\[${Gray}\] \t \[${TextReset}\]\[${BoldCyan}\]\w\[${TextReset}\]\[${White}\] \[${TextReset}\]\n$ "
-	sed -i "s/^PS1=.*//g" ~/.bashrc
-	echo "PS1=\"$PS1\"" | tee -a ~/.bashrc
+	targ_file="~/.bashrc.d/ps1"
+	mkdir -p $(dirname $targ_file)
+	if [ ! -e "$targ_file" ]; then
+		succ_echo "changing shell prompt format..."
+		TextReset="\e[0m"
+		Gray="\e[00;37m"
+		BoldCyan="\e[01;36m"
+		White="\e[01;37m"
+		BoldBlue="\e[01;34m"
+		BoldGreen="\e[01;32m"
+		PS1="\n\[${BoldGreen}\]\u\[${TextReset}\]\[${Gray}\]@\[${TextReset}\]\[${BoldBlue}\]\h\[${TextReset}\]\[${Gray}\] \t \[${TextReset}\]\[${BoldCyan}\]\w\[${TextReset}\]\[${White}\] \[${TextReset}\]\n$ "
+		echo "$PS1" > $targ_file
+		chmod +x $targ_file
+	fi
 }
 
 screensaving_tweaks(){
 	succ_echo "changing screensaving and screen locking behaviour..."
+	# disable autolock when sleeping and on timeout
 	kwriteconfig5 --file kscreenlockerrc --group Daemon --key Autolock --type bool 0
-	# hello from plasma 6
-	kwriteconfig5 --file powerdevilrc --group AC --group Display --key DimDisplayWhenIdle --type bool 0
+	kwriteconfig5 --file kscreenlockerrc --group Daemon --key LockOnResume --type bool 0
 	# shutdown on powerbtn press
-	kwriteconfig5 --file powerdevilrc --group AC --group SuspendAndShutdown --key powerButtonAction "8"
-	kwriteconfig5 --file powerdevilrc --group AC --group Display --key TurnOffDisplayIdleTimeoutSec "600"
+	kwriteconfig5 --file powermanagementprofilesrc --group AC --group HandleButtonEvents --key powerButtonAction "8"
+	# dim screen after 10 mins
+	kwriteconfig5 --file powermanagementprofilesrc --group AC --group DPMSControl --key idleTime "600"
 	# would you look at that, it's in seconds now
-	kwriteconfig5 --file powerdevilrc --group AC --group SuspendAndShutdown --key AutoSuspendIdleTimeoutSec "1800"
+	# suspend session after 3 hours
+	kwriteconfig5 --file powermanagementprofilesrc --group AC --group SuspendSession --key idleTime "10800000"
+	kwriteconfig5 --file powermanagementprofilesrc --group AC --group SuspendSession --key suspendThenHibernate --type bool 0
+	kwriteconfig5 --file powermanagementprofilesrc --group AC --group SuspendSession --key suspendType "1"
 }
 
 visual(){
@@ -503,6 +506,23 @@ autologin_tweak(){
 	sudo kwriteconfig5 --file /etc/sddm.conf.d/kde_settings.conf --group Autologin --key User "$USER"
 }
 
+# enable configuration fragments for bash
+bash_confs() {
+	if ! has_tag ~/.bashrc has-bashrcd; then
+		cat >> ~/.bashrc << EOF
+# has-bashrcd
+if [ -d ~/.bashrc.d ]; then
+    for rc in ~/.bashrc.d/*; do
+        if [ -f "$rc" ]; then
+            . "$rc"
+        fi
+    done
+fi
+unset rc
+EOF
+	fi
+}
+
 doublecmd_confs(){
 	succ_echo 'changing doublecmd configs...'
 	DCMD_CONF=$HOME/.config/doublecmd/doublecmd.xml
@@ -609,8 +629,8 @@ has_tag() {
 tmux_confs() {
 	succ_echo "Adding tmux autolaunch..."
 	targ_file=~/.bashrc.d/bash-tmux-tweak
+	mkdir -p $(dirname $targ_file)
 	if [ ! -e "$targ_file" ]; then
-		mkdir -p $(dirname $targ_file)
 		# https://unix.stackexchange.com/questions/43601/how-can-i-set-my-default-shell-to-start-up-tmux
 		cat >> $targ_file << EOF
 # bash-tmux-tweak
@@ -636,8 +656,8 @@ EOF
 java_home_conf() {
 	succ_echo "Adding default JAVA_HOME..."
 	targ_file=~/.bashrc.d/bash-tmux-tweak
+	mkdir -p $(dirname $targ_file)
 	if [ ! -e "$targ_file" ]; then
-		mkdir -p $(dirname $targ_file)
 		# https://unix.stackexchange.com/questions/43601/how-can-i-set-my-default-shell-to-start-up-tmux
 		cat >> $targ_file << EOF
 # bash-tmux-tweak
@@ -737,16 +757,17 @@ clean_sudo_persist_err(){
 ############################################################
 
 source ./commons.env
+export WALLP_PATH="/usr/share/wallpapers"
 #wallpaper
 export WALLP_BASE=$(basename $WALLP)
-export WALLP_TARG="/usr/share/backgrounds/$WALLP_BASE"
+export WALLP_TARG="$WALLP_PATH/$WALLP_BASE"
 # quoted
 export WALLPQ_TARG="'$HOME/Pictures/wallpapers/$WALLP_BASE'"
 # escaped
 export WALLPE_TARG=$(echo $WALLP_TARG | sed 's|/|\\/|g')
 # lock screen
 export LOCKS_BASE=$(basename $LOCKS)
-export LOCKS_TARG="/usr/share/backgrounds/$LOCKS_BASE"
+export LOCKS_TARG="$WALLP_PATH/$LOCKS_BASE"
 export LOCKSE_TARG=$(echo $LOCKS_TARG | sed 's|/|\\/|g')
 
 
