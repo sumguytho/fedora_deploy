@@ -75,6 +75,32 @@ repos(){
 	sudo apt update -y
 }
 
+# snaps are bad
+# https://www.baeldung.com/linux/snap-remove-disable
+# https://askubuntu.com/questions/1036633/how-to-remove-disabled-unused-snap-packages-with-a-single-line-of-command
+# https://askubuntu.com/questions/1309144/how-do-i-remove-all-snaps-and-snapd-preferably-with-a-single-command
+# https://www.reddit.com/r/Ubuntu/comments/w70wru/how_to_disable_telemetry_completely/
+remove_snaps() {
+	# TODO: remove cyclicly
+	LANG=C snap list --all | while read snapname ver rev trk pub notes; do
+		if [ "$ver" = "Version" ]; then continue; fi
+		sudo snap remove "$snapname" --revision="$rev"
+	done
+	sudo apt autoremove --purge snapd gnome-software-plugin-snap
+	# may have to reinstall ubuntu store with sudo apt install gnome-software
+	sudo apt hold snapd
+}
+
+# https://gist.github.com/CodeSigils/974abb61becf435c857b55e925f12780
+no_ubuntu_telemetry() {
+	succ_echo "rerouting telemetry requests..."
+	sudo echo "# disable ubuntu telemetry" >>/etc/hosts
+	sudo echo 127.0.0.1 www.metrics.ubuntu.com >>/etc/hosts
+	sudo echo 127.0.0.1 metrics.ubuntu.com >>/etc/hosts
+	sudo echo 127.0.0.1 www.popcon.ubuntu.com >>/etc/hosts
+	sudo echo 127.0.0.1 popcon.ubuntu.com >>/etc/hosts
+}
+
 main_packages(){
 	succ_echo "installing main apps..."
 	# batcat is just bat in package list
@@ -160,21 +186,6 @@ wallpaper(){
 kicker(){
 	succ_echo "replacing kickoff widget with kicker..."
 	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(<kicker-script.js)"
-	
-	UNNECESSARY_ARR=(\
-		applications:org.kde.dolphin.desktop \
-		applications:org.kde.konsole.desktop \
-		applications:org.kde.kontact.desktop \
-		preferred://browser \
-		applications:org.kde.kate.desktop \
-	)
-	succ_echo "unlinking unnecessary resources from favourites:"
-	for res in ${UNNECESSARY_ARR[*]}
-	do
-		succ_echo -e "\t $res"
-		$QDBUS_BIN org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
-			"org.kde.plasma.favorites.applications" "$res" ":any"
-	done
 }
 
 splash_theme(){
@@ -303,7 +314,7 @@ kdewallet_tweak(){
 }
 
 shell_prompt_format(){
-	targ_file="~/.bashrc.d/ps1"
+	targ_file="$HOME/.bashrc.d/ps1"
 	mkdir -p $(dirname $targ_file)
 	if [ ! -e "$targ_file" ]; then
 		succ_echo "changing shell prompt format..."
@@ -314,7 +325,7 @@ shell_prompt_format(){
 		BoldBlue="\e[01;34m"
 		BoldGreen="\e[01;32m"
 		PS1="\n\[${BoldGreen}\]\u\[${TextReset}\]\[${Gray}\]@\[${TextReset}\]\[${BoldBlue}\]\h\[${TextReset}\]\[${Gray}\] \t \[${TextReset}\]\[${BoldCyan}\]\w\[${TextReset}\]\[${White}\] \[${TextReset}\]\n$ "
-		echo "$PS1" > $targ_file
+		echo "export PS1=\"$PS1\"" > $targ_file
 		chmod +x $targ_file
 	fi
 }
@@ -335,6 +346,13 @@ screensaving_tweaks(){
 	kwriteconfig5 --file powermanagementprofilesrc --group AC --group SuspendSession --key suspendType "1"
 }
 
+session_tweaks(){
+	succ_echo "changing session to start empty..."
+	kwriteconfig5 --file ksmserverrc --group General --key loginMode "emptySession"
+	succ_echo "disabling logout confirmations..."
+	kwriteconfig5 --file ksmserverrc --group General --key confirmLogout --type bool 0
+}
+
 visual(){
 	layouts
 	locale_tweak
@@ -353,7 +371,7 @@ visual(){
 	konsole_tweaks
 	preview_delay_tweak
 	user_avatar_tweak
-	shell_prompt_format
+	session_tweaks
 }
 
 rar_unrar(){
@@ -483,13 +501,22 @@ icontasks_tweak(){
 }
 
 postinstall_cleanup(){
-	succ_echo "unlinking kate from favourites..."
-	$QDBUS_BIN org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
-		"org.kde.plasma.favorites.applications" "org.kde.kate.desktop" ":any"
-	succ_echo "unlinking kwrite from favourites..."
-	$QDBUS_BIN org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
-		"org.kde.plasma.favorites.applications" "org.kde.kwrite.desktop" ":any"
-	succ_echo "linking system monitor to favorites..."
+	UNNECESSARY_ARR=(\
+		applications:org.kde.dolphin.desktop \
+		applications:org.kde.konsole.desktop \
+		applications:org.kde.kontact.desktop \
+		preferred://browser \
+		applications:org.kde.kate.desktop \
+		org.kde.kwrite.desktop \
+	)
+	succ_echo "unlinking unnecessary resources from favourites:"
+	for res in ${UNNECESSARY_ARR[*]}
+	do
+		succ_echo -e "\t $res"
+		$QDBUS_BIN org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
+			"org.kde.plasma.favorites.applications" "$res" ":any"
+	done
+	succ_echo "adding system monitor to favorites..."
 	$QDBUS_BIN org.kde.ActivityManager /ActivityManager/Resources/Linking LinkResourceToActivity \
 		"org.kde.plasma.favorites.applications" "applications:org.kde.plasma-systemmonitor" ":any"
 	succ_echo "removing gambas3 desktop file..."
@@ -513,8 +540,8 @@ bash_confs() {
 # has-bashrcd
 if [ -d ~/.bashrc.d ]; then
     for rc in ~/.bashrc.d/*; do
-        if [ -f "$rc" ]; then
-            . "$rc"
+        if [ -f "\$rc" ]; then
+            . "\$rc"
         fi
     done
 fi
@@ -628,7 +655,7 @@ has_tag() {
 
 tmux_confs() {
 	succ_echo "Adding tmux autolaunch..."
-	targ_file=~/.bashrc.d/bash-tmux-tweak
+	targ_file="$HOME/.bashrc.d/bash-tmux-tweak"
 	mkdir -p $(dirname $targ_file)
 	if [ ! -e "$targ_file" ]; then
 		# https://unix.stackexchange.com/questions/43601/how-can-i-set-my-default-shell-to-start-up-tmux
@@ -644,34 +671,6 @@ EOF
 	targ_file="$HOME/.tmux.conf"
 	tmux_tag="#tmux-tweak"
 	if [ ! -e "$targ_file" ] || ! has_tag $targ_file $tmux_tag; then
-		# ${targ_file} just doesn't do it
-		cat >> ~/.tmux.conf << EOF
-$tmux_tag
-set -g display-panes-time 3000
-EOF
-	fi
-}
-
-# TODO
-java_home_conf() {
-	succ_echo "Adding default JAVA_HOME..."
-	targ_file=~/.bashrc.d/bash-tmux-tweak
-	mkdir -p $(dirname $targ_file)
-	if [ ! -e "$targ_file" ]; then
-		# https://unix.stackexchange.com/questions/43601/how-can-i-set-my-default-shell-to-start-up-tmux
-		cat >> $targ_file << EOF
-# bash-tmux-tweak
-if command -v tmux &> /dev/null && [ -n "\$PS1" ] && [[ ! "\$TERM" =~ screen ]] && [[ ! "\$TERM" =~ tmux ]] && [ -z "\$TMUX" ]; then
-  tmux
-fi
-EOF
-		chmod +x $targ_file
-	fi
-	succ_echo "Adding extra tmux configuration..."
-	targ_file="$HOME/.tmux.conf"
-	tmux_tag="#tmux-tweak"
-	if [ ! -e "$targ_file" ] || ! has_tag $targ_file $tmux_tag; then
-		# ${targ_file} just doesn't do it
 		cat >> ~/.tmux.conf << EOF
 $tmux_tag
 set -g display-panes-time 3000
@@ -687,42 +686,16 @@ main_configs(){
 	autologin_tweak
 	kdewallet_tweak
 
+	bash_confs
 	doublecmd_confs
 	desktop_icons
 	codium_confs
 	firefox_confs
 	tmux_confs
+	shell_prompt_format
 	
 	succ_echo "adding user to wireshark group..."
 	sudo usermod -aG wireshark $USER
-}
-
-# I can't remember what this was supposed to do in fedora
-# but I do remember that some packages refused to be updated
-# in a single pass when conflicting dependencies were involved
-pip_pkg_update(){
-	succ_echo "updating pip packages..."
-	# https://stackoverflow.com/questions/2720014/how-to-upgrade-all-python-packages-with-pip
-	# pip list --outdated --format=freeze | grep -v '^\-e' | cut -d = -f 1  | xargs -n1 pip install -U
-	# https://discuss.python.org/t/pip-22-3-list-list-format-freeze-can-not-be-used-with-the-outdated-option/20061/2
-	PIP_PREREQUISITES="\
-meson dbus-devel glib2-devel python3-devel cairo cairo-devel gobject-introspection-devel \
-cairo-gobject-devel libcurl-devel openssl-devel \
-"
-
-	sudo dnf install $PIP_PREREQUISITES -y
-	ATTEMPTS=5
-	while [ $ATTEMPTS -gt 0 ]; do
-		pip_pkg_list=`pip list --outdated --format=json | jq -r '.[] | "\(.name)==\(.latest_version)"'`
-		if [ -z "$pip_pkg_list" ];then
-			return
-		fi
-		for pippkg in ${pip_pkg_list[*]}; do
-			pip3 install -U --user $pippkg
-		done
-		(( ATTEMPTS-- ))
-	done
-	succ_echo "some pip packages couldn't be updated..."
 }
 
 extra_pip_pkgs() {

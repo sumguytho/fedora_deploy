@@ -1,3 +1,5 @@
+// Reorders widgets on panel since they will be all over the place after scripts that replace applets
+
 let newOrderArr = [ 'org.kde.plasma.pager',
 'org.kde.plasma.kicker',
 'org.kde.plasma.icontasks',

@@ -1,3 +1,5 @@
+// Sets applications of choice to be pinned on taskbar
+
 let icons = [
 'applications:torbrowser.desktop',
 'applications:org.telegram.desktop.desktop',
