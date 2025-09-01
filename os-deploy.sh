@@ -83,16 +83,28 @@ repos(){
 remove_snaps() {
 	succ_echo "removing snaps..."
 	clear_error_handlers
-	# TODO: remove cyclicly
-	LANG=C snap list --all | while read snapname ver rev trk pub notes; do
-		if [ "$ver" = "Version" ]; then continue; fi
-		sudo snap remove "$snapname"
+	i=0
+	wc_prev=0
+	while true; do
+		list=$(LANG=C snap list)
+		wc_cur=$(echo "$list" | wc -l)
+		if [ "$wc_prev" = "$wc_cur" ]; then
+			succ_echo "nothing has been removed since previous attempt..."
+			break
+		fi
+		wc_prev=$wc_cur
+		succ_echo -e "\t attempt $i at removing snaps..."
+		echo "$list" | while read snapname ver rev trk pub notes; do
+			if [ "$ver" = "Version" ] || [ "$ver" = "" ] || [ "$ver" = "snaps" ]; then continue; fi
+			sudo snap remove "$snapname"
+		done
+		((++i))
 	done
 	setup_error_handlers
 	succ_echo "removing snapd..."
-	sudo apt autoremove --purge snapd gnome-software-plugin-snap
+	sudo apt autoremove -y --purge snapd gnome-software-plugin-snap
 	# may have to reinstall ubuntu store with sudo apt install gnome-software
-	sudo apt hold snapd
+	sudo apt-mark hold snapd
 }
 
 # https://gist.github.com/CodeSigils/974abb61becf435c857b55e925f12780
@@ -825,11 +837,13 @@ else
 	  	--base)
 		  full_update
 		  repos
+		  remove_snaps
 		  main_packages
 		;;
 		--all)
 		  full_update
 		  repos
+		  remove_snaps
 		  main_packages
 		  app_packages
 		  extra_pip_pkgs
@@ -840,6 +854,7 @@ else
 		--all-packages)
 		  full_update
 		  repos
+		  remove_snaps
 		  main_packages
 		  app_packages
 		  extra_pip_pkgs
@@ -855,6 +870,7 @@ else
 		  repos
 		  ;;
 		--packages)
+		  remove_snaps
 		  main_packages
 		  app_packages
 		  ;;

@@ -28,7 +28,6 @@ I recall reading some tech magazine when those were still a thing when I saw an 
  - get rid of envsubst
  - how to setup git report with private data before installation (separate script?)
  - screen corner barrier and corner actions
- - remove and disable snaps
  - disable autoupdates if need be
  - 2 monitor wallpaper setup
  - non-snap firefox
