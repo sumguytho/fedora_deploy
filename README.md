@@ -30,5 +30,4 @@ I recall reading some tech magazine when those were still a thing when I saw an 
  - screen corner barrier and corner actions
  - disable autoupdates if need be
  - 2 monitor wallpaper setup
- - non-snap firefox
  - wireshark, iperf3, discord

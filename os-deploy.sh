@@ -71,15 +71,27 @@ repos(){
     	| sudo dd of=/usr/share/keyrings/vscodium-archive-keyring.gpg
 	echo 'deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/vscodium-archive-keyring.gpg] https://download.vscodium.com/debs vscodium main' \
     	| sudo tee /etc/apt/sources.list.d/vscodium.list
+	
+	# hilarious
+	# https://www.omgubuntu.co.uk/2022/04/how-to-install-firefox-deb-apt-ubuntu-22-04
+	succ_echo "adding firefox repository..."
+	wget -q https://packages.mozilla.org/apt/repo-signing-key.gpg -O- | \
+		sudo tee /etc/apt/keyrings/packages.mozilla.org.asc > /dev/null
+	echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" |
+		sudo tee /etc/apt/sources.list.d/mozilla.list > /dev/null
+	echo 'Package: *
+Pin: origin packages.mozilla.org
+Pin-Priority: 1000
+
+Package: firefox*
+Pin: release o=Ubuntu
+Pin-Priority: -1
+' | sudo tee /etc/apt/preferences.d/mozilla
 
 	sudo apt update -y
 }
 
 # snaps are bad
-# https://www.baeldung.com/linux/snap-remove-disable
-# https://askubuntu.com/questions/1036633/how-to-remove-disabled-unused-snap-packages-with-a-single-line-of-command
-# https://askubuntu.com/questions/1309144/how-do-i-remove-all-snaps-and-snapd-preferably-with-a-single-command
-# https://www.reddit.com/r/Ubuntu/comments/w70wru/how_to_disable_telemetry_completely/
 remove_snaps() {
 	succ_echo "removing snaps..."
 	clear_error_handlers
@@ -105,6 +117,11 @@ remove_snaps() {
 	sudo apt autoremove -y --purge snapd gnome-software-plugin-snap
 	# may have to reinstall ubuntu store with sudo apt install gnome-software
 	sudo apt-mark hold snapd
+	succ_echo "removing leftover snap directories..."
+	rm -rf ~/snap
+	sudo rm -rf /snap
+	sudo rm -rf /var/snap
+	sudo rm -rf /var/lib/snapd
 }
 
 # https://gist.github.com/CodeSigils/974abb61becf435c857b55e925f12780
