@@ -81,11 +81,15 @@ repos(){
 # https://askubuntu.com/questions/1309144/how-do-i-remove-all-snaps-and-snapd-preferably-with-a-single-command
 # https://www.reddit.com/r/Ubuntu/comments/w70wru/how_to_disable_telemetry_completely/
 remove_snaps() {
+	succ_echo "removing snaps..."
+	clear_error_handlers
 	# TODO: remove cyclicly
 	LANG=C snap list --all | while read snapname ver rev trk pub notes; do
 		if [ "$ver" = "Version" ]; then continue; fi
-		sudo snap remove "$snapname" --revision="$rev"
+		sudo snap remove "$snapname"
 	done
+	setup_error_handlers
+	succ_echo "removing snapd..."
 	sudo apt autoremove --purge snapd gnome-software-plugin-snap
 	# may have to reinstall ubuntu store with sudo apt install gnome-software
 	sudo apt hold snapd
@@ -93,12 +97,15 @@ remove_snaps() {
 
 # https://gist.github.com/CodeSigils/974abb61becf435c857b55e925f12780
 no_ubuntu_telemetry() {
-	succ_echo "rerouting telemetry requests..."
-	sudo echo "# disable ubuntu telemetry" >>/etc/hosts
-	sudo echo 127.0.0.1 www.metrics.ubuntu.com >>/etc/hosts
-	sudo echo 127.0.0.1 metrics.ubuntu.com >>/etc/hosts
-	sudo echo 127.0.0.1 www.popcon.ubuntu.com >>/etc/hosts
-	sudo echo 127.0.0.1 popcon.ubuntu.com >>/etc/hosts
+	tag="# disable-telemetry"
+	if ! has_tag /etc/hosts "$tag"; then
+		succ_echo "rerouting telemetry requests..."
+		echo $tag | sudo tee -a /etc/hosts
+		echo 127.0.0.1 www.metrics.ubuntu.com | sudo tee -a /etc/hosts
+		echo 127.0.0.1 metrics.ubuntu.com | sudo tee -a /etc/hosts
+		echo 127.0.0.1 www.popcon.ubuntu.com | sudo tee -a /etc/hosts
+		echo 127.0.0.1 popcon.ubuntu.com | sudo tee -a /etc/hosts
+	fi
 }
 
 main_packages(){
@@ -693,6 +700,8 @@ main_configs(){
 	firefox_confs
 	tmux_confs
 	shell_prompt_format
+
+	no_ubuntu_telemetry
 	
 	succ_echo "adding user to wireshark group..."
 	sudo usermod -aG wireshark $USER
@@ -716,14 +725,43 @@ succ_echo(){
 	echo -e "${TextReset}"
 }
 
-clean_sudo_persist(){
-	succ_echo "cleaning up sudo persist process..."
-	kill $SUDO_PERSIST_PID
+# https://unix.stackexchange.com/questions/625645/how-to-make-sudo-not-expire-while-script-is-running
+setup_sudo_persist() {
+	if [ "x$SUDO_PERSIST_PID" = "x" ]; then
+		export SUDO_PERSIST_PID="0"
+	elif [ "x$SUDO_PERSIST_PID" != "x0" ]; then
+		succ_echo "sudo persist process was already started..."
+		return 0
+	fi
+
+	succ_echo "creating sudo persist process..."
+	sudo -v
+	while sleep 60; do sudo -v; done &
+	export SUDO_PERSIST_PID=$!
 }
 
-clean_sudo_persist_err(){
+clear_sudo_persist(){
+	if [ "x$SUDO_PERSIST_PID" != "x0" ]; then
+		succ_echo "cleaning up sudo persist process..."
+		kill $SUDO_PERSIST_PID
+		export SUDO_PERSIST_PID="0"
+	fi
+}
+
+clear_sudo_persist_onerr(){
 	succ_echo "an error occurred..."
-	clean_sudo_persist
+	clear_sudo_persist
+}
+
+# https://stackoverflow.com/questions/64786/error-handling-in-bash
+setup_error_handlers() {
+	set -eE -o pipefail
+	trap clear_sudo_persist_onerr ERR
+}
+
+clear_error_handlers() {
+	set +e
+	trap - ERR
 }
 
 ############################################################
@@ -761,21 +799,13 @@ if [ $# -le 0 ]; then
 	echo ""
 	echo "--packages-main, --packages-app"
 else
-	# https://unix.stackexchange.com/questions/625645/how-to-make-sudo-not-expire-while-script-is-running
-	sudo -v
-	succ_echo "creating sudo persist process..."
-	while sleep 60; do sudo -v; done &
-	export SUDO_PERSIST_PID=$!
-	
-	# https://stackoverflow.com/questions/64786/error-handling-in-bash
-	trap clean_sudo_persist_err ERR
-	
-	set -eE -o pipefail
+	setup_sudo_persist
+	setup_error_handlers
 	EXEC_FL=0
 	
 	if ! command -v git >/dev/null 2>&1; then
 		succ_echo "git isn't installed, installing it..."
-		sudo dnf install git -y
+		sudo apt install git -y
 	fi
 	if [ -z $COMMON_GIT_DIR_NAME ]; then
 		GIT_BASE=$(basename $COMMON_GIT)
@@ -852,5 +882,5 @@ else
 		list_funcs
 	fi
 
-	clean_sudo_persist
+	clear_sudo_persist
 fi

@@ -12,6 +12,8 @@ Main command is:
 ```
 It installs a bunch of packages, updates configuration of some apps, changes system configuration and appearance. More options are available, see source code.
 
+`Also, this script isn't to be used after initial system setup has been done. It replaces some configs and may override user data if used again after interacting with the system or applications.`
+
 # List of configuration changes
  - wallpaper is changed
  - sddm background is changed
@@ -29,6 +31,5 @@ I recall reading some tech magazine when those were still a thing when I saw an 
  - remove and disable snaps
  - disable autoupdates if need be
  - 2 monitor wallpaper setup
- - telemetry and snaps
  - non-snap firefox
  - wireshark, iperf3, discord
