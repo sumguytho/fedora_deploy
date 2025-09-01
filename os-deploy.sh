@@ -72,23 +72,22 @@ repos(){
 	echo 'deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/vscodium-archive-keyring.gpg] https://download.vscodium.com/debs vscodium main' \
     	| sudo tee /etc/apt/sources.list.d/vscodium.list
 	
-	# hilarious
-	# https://www.omgubuntu.co.uk/2022/04/how-to-install-firefox-deb-apt-ubuntu-22-04
-	succ_echo "adding firefox repository..."
-	wget -q https://packages.mozilla.org/apt/repo-signing-key.gpg -O- | \
-		sudo tee /etc/apt/keyrings/packages.mozilla.org.asc > /dev/null
-	echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" |
-		sudo tee /etc/apt/sources.list.d/mozilla.list > /dev/null
-	echo 'Package: *
-Pin: origin packages.mozilla.org
-Pin-Priority: 1000
-
-Package: firefox*
-Pin: release o=Ubuntu
-Pin-Priority: -1
-' | sudo tee /etc/apt/preferences.d/mozilla
+	succ_echo "adding xtradeb repository..."
+	sudo add-apt-repository ppa:xtradeb/apps -y
 
 	sudo apt update -y
+}
+
+debloat_ubuntu() {
+	disable_unattended_upgrades
+	disable_ubuntu_telemetry
+	remove_snaps
+}
+
+disable_unattended_upgrades() {
+	succ_echo "disabling unattended upgrades..."
+	sudo apt remove -y unattended-upgrades
+	sudo apt-mark hold unattended-upgrades
 }
 
 # snaps are bad
@@ -114,7 +113,8 @@ remove_snaps() {
 	done
 	setup_error_handlers
 	succ_echo "removing snapd..."
-	sudo apt autoremove -y --purge snapd gnome-software-plugin-snap
+	# it seems it tries to also downgrade firefox at the same time (snap stub to normal deb)
+	sudo apt autoremove -y --purge --allow-downgrades snapd gnome-software-plugin-snap
 	# may have to reinstall ubuntu store with sudo apt install gnome-software
 	sudo apt-mark hold snapd
 	succ_echo "removing leftover snap directories..."
@@ -125,7 +125,7 @@ remove_snaps() {
 }
 
 # https://gist.github.com/CodeSigils/974abb61becf435c857b55e925f12780
-no_ubuntu_telemetry() {
+disable_ubuntu_telemetry() {
 	tag="# disable-telemetry"
 	if ! has_tag /etc/hosts "$tag"; then
 		succ_echo "rerouting telemetry requests..."
@@ -163,20 +163,19 @@ tldr sshpass nnn \
 linux-tools-common linux-tools-generic \
 tor obfs4proxy \
 rar unrar autokey-qt \
-qttools5-dev-tools \
+qttools5-dev-tools iperf3 wireshark \
 "
 	# possibly requires additional repos depending on distro
 	REPO_PACKAGES="\
 telegram codium doublecmd-qt torbrowser-launcher \
 "
-	# TODO: iperf3, wireshark requires choice
 	# TODO: figure out discord
 
 	succ_echo "installing main packages..."
-	sudo apt install $MAIN_PACKAGES -y
+	sudo DEBIAN_FRONTEND=noninteractive apt install $MAIN_PACKAGES -y
 
 	succ_echo "installing packages behind thirdparty repos..."
-	sudo apt install $REPO_PACKAGES -y
+	sudo DEBIAN_FRONTEND=noninteractive apt install $REPO_PACKAGES -y
 
 	succ_echo "installing npm packages..."
 	sudo npm install -g http-proxy-to-socks
@@ -188,8 +187,8 @@ telegram codium doublecmd-qt torbrowser-launcher \
 	sudo gem install tmuxinator
 }
 
-# updates all system packages and repositories
-full_update() {
+# upgrades all system packages and repositories
+full_upgrade() {
 	sudo apt update -y
 	sudo apt upgrade -y
 }
@@ -518,8 +517,12 @@ brief_launch(){
 	$@ &
 	BRIEF_PID=$!
 	sleep ${BRIEF_SLEEP}s
+	# firefox gives errors when finalized with SIGTERM
+	# TODO: a better workaround
+	clear_error_handlers
 	kill $BRIEF_PID > /dev/null
 	wait $BRIEF_PID
+	setup_error_handlers
 }
 
 # might be unfinished
@@ -534,6 +537,12 @@ file_associations_tweak(){
 icontasks_tweak(){
 	succ_echo "changing pinned apps in taskbar..."
 	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(<icontasks-script.js)"
+}
+
+screen_edge_tweaks() {
+	succ_echo "disabling screen edge actions..."
+	# should be unset but setting to empty seems to do the trick
+	kwriteconfig5 --file kwinrc --group ElectricBorders --key TopLeft ''
 }
 
 postinstall_cleanup(){
@@ -721,6 +730,7 @@ main_configs(){
 	postinstall_cleanup
 	autologin_tweak
 	kdewallet_tweak
+	screen_edge_tweaks
 
 	bash_confs
 	doublecmd_confs
@@ -729,11 +739,13 @@ main_configs(){
 	firefox_confs
 	tmux_confs
 	shell_prompt_format
-
-	no_ubuntu_telemetry
 	
 	succ_echo "adding user to wireshark group..."
+	echo "y" | sudo dpkg-reconfigure -f readline wireshark-common
 	sudo usermod -aG wireshark $USER
+
+	succ_echo "reconfiguring iperf3..."
+	echo "n" | sudo dpkg-reconfigure -f readline iperf3
 }
 
 extra_pip_pkgs() {
@@ -852,15 +864,15 @@ else
 	for i in "$@"; do
 	  case $i in
 	  	--base)
-		  full_update
+		  full_upgrade
 		  repos
-		  remove_snaps
+		  debloat_ubuntu
 		  main_packages
 		;;
 		--all)
-		  full_update
+		  full_upgrade
 		  repos
-		  remove_snaps
+		  debloat_ubuntu
 		  main_packages
 		  app_packages
 		  extra_pip_pkgs
@@ -869,9 +881,9 @@ else
 		  succ_echo "a reboot is required for some changes to take effect..."
 		  ;;
 		--all-packages)
-		  full_update
+		  full_upgrade
 		  repos
-		  remove_snaps
+		  debloat_ubuntu
 		  main_packages
 		  app_packages
 		  extra_pip_pkgs
@@ -887,7 +899,7 @@ else
 		  repos
 		  ;;
 		--packages)
-		  remove_snaps
+		  debloat_ubuntu
 		  main_packages
 		  app_packages
 		  ;;

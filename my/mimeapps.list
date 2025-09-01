@@ -33,6 +33,8 @@ video/x-matroska=vlc.desktop;org.kde.dragonplayer.desktop;
 video/x-matroska-3d=vlc.desktop;org.kde.dragonplayer.desktop;
 video/x-msvideo=vlc.desktop;org.kde.dragonplayer.desktop;
 x-scheme-handler/geo=openstreetmap-geo-handler.desktop;
+x-scheme-handler/http=firefox.desktop;chromium.desktop;
+x-scheme-handler/https=firefox.desktop;chromium.desktop;
 x-scheme-handler/mailto=org.kde.kmail2.desktop;
 x-scheme-handler/tel=org.kde.kdeconnect.handler.desktop;
 
@@ -71,5 +73,7 @@ video/x-matroska-3d=vlc.desktop;
 video/x-msvideo=vlc.desktop;
 x-scheme-handler/eclipse+command x-scheme-handler/eclipse+mpc=_home_ivan_Apps_EclipseJava_.desktop
 x-scheme-handler/geo=openstreetmap-geo-handler.desktop;
+x-scheme-handler/http=firefox.desktop;
+x-scheme-handler/https=firefox.desktop;
 x-scheme-handler/mailto=org.kde.kmail2.desktop;
 x-scheme-handler/tel=org.kde.kdeconnect.handler.desktop;

@@ -27,7 +27,9 @@ I recall reading some tech magazine when those were still a thing when I saw an 
 ## TODO
  - get rid of envsubst
  - how to setup git report with private data before installation (separate script?)
- - screen corner barrier and corner actions
- - disable autoupdates if need be
+ - screen corner barrier
  - 2 monitor wallpaper setup
- - wireshark, iperf3, discord
+ - discord, Klogg, LosslessCut, usbimager
+ - maybe remove snaps before upgrading the system
+ - remove ubuntu pro ads from apt (this is the point at which consequences of hopping to ubuntu begin to settle in)
+ - preferred://browser only gets recognized after manually changing it in settings, why?
