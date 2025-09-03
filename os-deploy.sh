@@ -140,11 +140,12 @@ disable_ubuntu_telemetry() {
 main_packages(){
 	succ_echo "installing main apps..."
 	# batcat is just bat in package list
+	# qdbusviewer comes from qttools5-dev-tools
 	# fastfetch isn't available in apt, hyfetch is
+
 	# TODO:
 	# no gperftools, python3-tools in ubuntu
 	# how to install kvm and virtual manager
-	# qdbusviewer comes from qttools5-dev-tools
 	MAIN_PACKAGES="\
 inotify-tools xmlstarlet xterm tmux lynx bat \
 toilet cmatrix sl vim-common neovim \
@@ -163,7 +164,7 @@ tldr sshpass nnn \
 linux-tools-common linux-tools-generic \
 tor obfs4proxy \
 rar unrar autokey-qt \
-qttools5-dev-tools iperf3 wireshark \
+qttools5-dev-tools iperf3 wireshark yt-dlp \
 "
 	# possibly requires additional repos depending on distro
 	REPO_PACKAGES="\
@@ -203,22 +204,32 @@ layouts(){
 	kwriteconfig5 --file kxkbrc --group Layout --key Options 'grp:lalt_lshift_toggle'
 }
 
-# some things require this guid now
-get_kactivity() {
-	kactivities-cli --current-activity | awk '{ print $2; }'
-}
-
-wallpaper(){
+change_wallpaper(){
+	wallpaper_target_dir="$SYSTEM_PICS_PATH"
 	succ_echo "changing wallpaper..."
-	mkdir -p ~/Pictures/wallpapers
-	sudo cp $WALLP $WALLP_TARG
-	sudo chmod 777 $WALLP_TARG
-	rm -f ~/Pictures/wallpapers/$WALLP_BASE
-	ln -s $WALLP_TARG ~/Pictures/wallpapers/
-	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(cat wallp-script.js | envsubst)"
+	mkdir -p "$HOME/Pictures/wallpapers/"
+	i=0
+	wallpapers_array_json_string=""
+	for f in "${WALLPAPER_ARRAY[@]}"; do
+		wallpaper_basename=$(basename "$f")
+		wallpaper_target_path="$wallpaper_target_dir/$wallpaper_basename"
+		sudo cp "$f" "$wallpaper_target_path"
+		sudo chmod 777 "$wallpaper_target_path"
+		wallpaper_home_path="$HOME/Pictures/wallpapers/$wallpaper_basename"
+		ln -sf "$wallpaper_target_path" "$wallpaper_home_path"
+		if [ $i = 0 ]; then
+			wallpapers_array_json_string="'$wallpaper_home_path'"
+		else
+			wallpapers_array_json_string="$wallpapers_array_json_string, '$wallpaper_home_path'"
+		fi
+		((++i))
+	done
+	wallpapers_array_json_string=$(echo "\[$wallpapers_array_json_string\]" | sed "s|'|\"|g")
+	script_contents=$(cat wallpaper-script.js | sed "s|@WALLPAPER_ARRAY@|$wallpapers_array_json_string|g")
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$script_contents"
 }
 
-kicker(){
+kickoff_to_kicker(){
 	succ_echo "replacing kickoff widget with kicker..."
 	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(<kicker-script.js)"
 }
@@ -250,11 +261,11 @@ grub_theme(){
 
 sddm_bg(){
 	succ_echo "setting sddm background..."
-	sudo cp $LOCKS $LOCKS_TARG
-	sudo chmod 777 $LOCKS_TARG
-	rm -f ~/Pictures/wallpapers/$LOCKS_BASE
-	ln -s $LOCKS_TARG ~/Pictures/wallpapers/
-	sudo sed -i "s/^background=.*/background=$LOCKSE_TARG/g" /usr/share/sddm/themes/breeze/theme.conf
+	sudo cp $LOCK_SCREEN_PIC $LOCK_SCREEN_PIC_TARGET_PATH
+	sudo chmod 777 $LOCK_SCREEN_PIC_TARGET_PATH
+	rm -f ~/Pictures/wallpapers/$LOCK_SCREEN_PIC_NAME
+	ln -sf $LOCK_SCREEN_PIC_TARGET_PATH ~/Pictures/wallpapers/
+	sudo sed -i "s/^background=.*/background=$LOCK_SCREEN_PIC_TARGET_PATH_ESCAPED/g" /usr/share/sddm/themes/breeze/theme.conf
 	succ_echo "changing sddm theme to breeze..."
 	sudo touch /etc/sddm.conf.d/kde_settings.conf
 	sudo sudo kwriteconfig5 --file /etc/sddm.conf.d/kde_settings.conf --group Theme --key Current "breeze"
@@ -278,7 +289,7 @@ sddm_tweaks(){
 
 lock_bg(){
 	succ_echo "changing lock screen background..."
-	kwriteconfig5 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.image --group General --key Image "$LOCKS_TARG"
+	kwriteconfig5 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.image --group General --key Image "$LOCK_SCREEN_PIC_TARGET_PATH"
 }
 
 konsole_theme(){
@@ -391,9 +402,9 @@ session_tweaks(){
 visual(){
 	layouts
 	locale_tweak
-	wallpaper
+	change_wallpaper
 	clock_tweak
-	kicker
+	kickoff_to_kicker
 	showdesktop_tweak
 	panel_reorder_tweak
 	gtk_theme_tweak
@@ -532,6 +543,8 @@ file_associations_tweak(){
 	cp $DEFAULT_APPS ~/.config/
 	succ_echo "updating system cache..."
 	kbuildsycoca5
+	# otherwise preferred://browser is undefined until manually selected in default applications
+	xdg-settings set default-web-browser firefox.desktop
 }
 
 icontasks_tweak(){
@@ -543,6 +556,8 @@ screen_edge_tweaks() {
 	succ_echo "disabling screen edge actions..."
 	# should be unset but setting to empty seems to do the trick
 	kwriteconfig5 --file kwinrc --group ElectricBorders --key TopLeft ''
+	succ_echo "disabling screen edge barrier..."
+	kwriteconfig5 --file kwinrc --group EdgeBarrier --key CornerBarrier --type bool 0
 }
 
 postinstall_cleanup(){
@@ -654,8 +669,8 @@ desktop_icons() {
 	succ_echo "populating desktop with links..."
 	cp -n $TRASH_DESKTOP ~/Desktop/
 	rm -f ~/Desktop/{$USER,root}
-	ln -s $HOME ~/Desktop/$USER
-	ln -s / ~/Desktop/root
+	ln -sf $HOME ~/Desktop/$USER
+	ln -sf / ~/Desktop/root
 	ATTEMPTS=5
 	DESKTOP_ID=$($QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "print(desktops()[0].id)")
 	while [ $ATTEMPTS -gt 0 ]; do
@@ -750,7 +765,7 @@ main_configs(){
 
 extra_pip_pkgs() {
 	PIP_PKGS="\
-yt-dlp spotdl \
+spotdl \
 "
 	succ_echo "installing extra pip packages..."
 	pipx install ${PIP_PKGS}
@@ -809,18 +824,12 @@ clear_error_handlers() {
 ############################################################
 
 source ./commons.env
-export WALLP_PATH="/usr/share/wallpapers"
-#wallpaper
-export WALLP_BASE=$(basename $WALLP)
-export WALLP_TARG="$WALLP_PATH/$WALLP_BASE"
-# quoted
-export WALLPQ_TARG="'$HOME/Pictures/wallpapers/$WALLP_BASE'"
-# escaped
-export WALLPE_TARG=$(echo $WALLP_TARG | sed 's|/|\\/|g')
 # lock screen
-export LOCKS_BASE=$(basename $LOCKS)
-export LOCKS_TARG="$WALLP_PATH/$LOCKS_BASE"
-export LOCKSE_TARG=$(echo $LOCKS_TARG | sed 's|/|\\/|g')
+export SYSTEM_PICS_PATH="/usr/share/wallpapers"
+export LOCK_SCREEN_PIC_NAME=$(basename $LOCK_SCREEN_PIC)
+export LOCK_SCREEN_PIC_TARGET_PATH="$SYSTEM_PICS_PATH/$LOCK_SCREEN_PIC_NAME"
+# escaped
+export LOCK_SCREEN_PIC_TARGET_PATH_ESCAPED=$(echo $LOCK_SCREEN_PIC_TARGET_PATH | sed 's|/|\\/|g')
 
 
 source ./packages.env
@@ -849,14 +858,14 @@ else
 		sudo apt install git -y
 	fi
 	if [ -z $COMMON_GIT_DIR_NAME ]; then
-		GIT_BASE=$(basename $COMMON_GIT)
+		GIT_BASE=$(basename $COMMON_GIT_REPO)
 		GIT_BASE=${GIT_BASE%.*}
 		export COMMON_GIT_DIR_NAME=$GIT_BASE
 		succ_echo "no git clone dir provided, assuming '${GIT_BASE}'..."
 	fi
 	if [ ! -d $COMMON_GIT_DIR_NAME ]; then
 		succ_echo "directory '$COMMON_GIT_DIR_NAME' doesn't exist, cloning it..."
-		git clone $COMMON_GIT $COMMON_GIT_DIR_NAME
+		git clone $COMMON_GIT_REPO $COMMON_GIT_DIR_NAME
 	fi
 
 	mkdir -p $TMP_DIR

@@ -6,13 +6,20 @@ This script relies on a private repo for configs and themes that I can't distrib
 
 # Quickstart
 
-Main command is:
+Before installing clone project to home directory:
 ```
-./os-deploy --all
+git clone https://github.com/sumguytho/fedora_deploy.git $HOME/os_deploy
+```
+
+Then cd into project folder, setup common directory and execute:
+```
+./os-deploy.sh --all
 ```
 It installs a bunch of packages, updates configuration of some apps, changes system configuration and appearance. More options are available, see source code.
 
 `Also, this script isn't to be used after initial system setup has been done. It replaces some configs and may override user data if used again after interacting with the system or applications.`
+
+`Plasma shell scripts intentionally use {'} quotes instead of {"} to avoid escaping collapse.`
 
 # List of configuration changes
  - wallpaper is changed
@@ -27,9 +34,9 @@ I recall reading some tech magazine when those were still a thing when I saw an 
 ## TODO
  - get rid of envsubst
  - how to setup git report with private data before installation (separate script?)
- - screen corner barrier
- - 2 monitor wallpaper setup
  - discord, Klogg, LosslessCut, usbimager
  - maybe remove snaps before upgrading the system
  - remove ubuntu pro ads from apt (this is the point at which consequences of hopping to ubuntu begin to settle in)
- - preferred://browser only gets recognized after manually changing it in settings, why?
+ - make sure js scripts don't contain {"}
+ - add nvchad like copy to tmux with y"+
+ - change tilde to $HOME
