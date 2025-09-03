@@ -3,6 +3,7 @@
 let icons = [
 'applications:torbrowser.desktop',
 'applications:telegram.desktop',
+'applications:codium.desktop',
 'preferred://filemanager',
 'preferred://browser',
 'applications:discord.desktop',

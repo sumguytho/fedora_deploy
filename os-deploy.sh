@@ -618,35 +618,40 @@ doublecmd_confs(){
 		succ_echo "doublecmd didn't yet generate config file, launching it..."
 		brief_launch doublecmd
 	done
-	conf_backup $DCMD_CONF
-	xmlstarlet ed --inplace \
-		-u '/doublecmd/Behaviours/ShowSystemFiles' -v 'True' \
-		-u '/doublecmd/Behaviours/DateTimeFormat' -v 'dd/mm/yyyy hh:nn:ss' \
-		-u '/doublecmd/Behaviours/JustRunTerminal' -v 'konsole' $DCMD_CONF
+	if ! has_tag "$DCMD_CONF" "konsole"; then
+		succ_echo "updating $DCMD_CONF..."
+		conf_backup $DCMD_CONF
+		xmlstarlet ed --inplace \
+			-u '/doublecmd/Behaviours/ShowSystemFiles' -v 'True' \
+			-u '/doublecmd/Behaviours/DateTimeFormat' -v 'dd/mm/yyyy hh:nn:ss' \
+			-u '/doublecmd/Behaviours/JustRunTerminal' -v 'konsole' $DCMD_CONF
+	fi
 		
 	SUBNODE="/doublecmd/Hotkeys/Form[@Name='Main']"
 	DCMD_SCF=$HOME/.config/doublecmd/shortcuts.scf
-	
-	# https://stackoverflow.com/questions/11618715/xmlstarlet-to-insert-tags
-	# https://stackoverflow.com/questions/5954168/how-to-insert-a-new-element-under-another-with-xmlstarlet
-	conf_backup $DCMD_SCF
-	xmlstarlet ed -L -s $SUBNODE -t elem -n HotkeyTMP -v "" \
-		-s //HotkeyTMP -t elem -n 'Shortcut' -v 'Ctrl+Shift+1' \
-		-s //HotkeyTMP -t elem -n 'Command' -v 'cm_PanelsSplitterPerPos' \
-		-s //HotkeyTMP -t elem -n 'Param' -v 'splitpct=100' \
-		-r //HotkeyTMP -v Hotkey $DCMD_SCF
-		
-	xmlstarlet ed -L -s $SUBNODE -t elem -n HotkeyTMP -v "" \
-		-s //HotkeyTMP -t elem -n 'Shortcut' -v 'Ctrl+Shift+2' \
-		-s //HotkeyTMP -t elem -n 'Command' -v 'cm_PanelsSplitterPerPos' \
-		-s //HotkeyTMP -t elem -n 'Param' -v 'splitpct=50' \
-		-r //HotkeyTMP -v Hotkey $DCMD_SCF
-		
-	xmlstarlet ed -L -s $SUBNODE -t elem -n HotkeyTMP -v "" \
-		-s //HotkeyTMP -t elem -n 'Shortcut' -v 'Ctrl+Shift+3' \
-		-s //HotkeyTMP -t elem -n 'Command' -v 'cm_PanelsSplitterPerPos' \
-		-s //HotkeyTMP -t elem -n 'Param' -v 'splitpct=0' \
-		-r //HotkeyTMP -v Hotkey $DCMD_SCF
+	if ! has_tag "$DCMD_SCF" "cm_PanelsSplitterPerPos"; then
+		succ_echo "updating $DCMD_SCF..."
+		# https://stackoverflow.com/questions/11618715/xmlstarlet-to-insert-tags
+		# https://stackoverflow.com/questions/5954168/how-to-insert-a-new-element-under-another-with-xmlstarlet
+		conf_backup $DCMD_SCF
+		xmlstarlet ed -L -s $SUBNODE -t elem -n HotkeyTMP -v "" \
+			-s //HotkeyTMP -t elem -n 'Shortcut' -v 'Ctrl+Shift+1' \
+			-s //HotkeyTMP -t elem -n 'Command' -v 'cm_PanelsSplitterPerPos' \
+			-s //HotkeyTMP -t elem -n 'Param' -v 'splitpct=100' \
+			-r //HotkeyTMP -v Hotkey $DCMD_SCF
+			
+		xmlstarlet ed -L -s $SUBNODE -t elem -n HotkeyTMP -v "" \
+			-s //HotkeyTMP -t elem -n 'Shortcut' -v 'Ctrl+Shift+2' \
+			-s //HotkeyTMP -t elem -n 'Command' -v 'cm_PanelsSplitterPerPos' \
+			-s //HotkeyTMP -t elem -n 'Param' -v 'splitpct=50' \
+			-r //HotkeyTMP -v Hotkey $DCMD_SCF
+			
+		xmlstarlet ed -L -s $SUBNODE -t elem -n HotkeyTMP -v "" \
+			-s //HotkeyTMP -t elem -n 'Shortcut' -v 'Ctrl+Shift+3' \
+			-s //HotkeyTMP -t elem -n 'Command' -v 'cm_PanelsSplitterPerPos' \
+			-s //HotkeyTMP -t elem -n 'Param' -v 'splitpct=0' \
+			-r //HotkeyTMP -v Hotkey $DCMD_SCF
+	fi
 }
 
 # https://vscodium.com/#install
@@ -690,6 +695,8 @@ desktop_icons() {
 }
 
 firefox_confs() {
+	# TODO: when reinstalling os preserving /home firefox creates another
+	# profile that ends with .default-release-1
 	succ_echo "applying firefox profile config..."
 	while [ ! -d ~/.mozilla/firefox/ ]; do
 		succ_echo "firefox didn't yet generate config files, launching it..."
@@ -904,6 +911,9 @@ else
 		  ;;
 		--visual)
 		  visual
+		  ;;
+		--configs)
+		  main_configs
 		  ;;
 		--repos)
 		  repos
