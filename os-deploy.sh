@@ -1,13 +1,14 @@
 #!/bin/bash
 
-
+# downloads an archive / package / repository and saves
+# it to $TMP_DIR for later use
 assert_cached(){
 	basenm=`basename $1`
 	if [ -e $TMP_DIR/$basenm ]; then
 		return
 	fi
 	# https://stackoverflow.com/questions/965053/extract-filename-and-extension-in-bash
-	# exmpty extension defaults to git
+	# empty extension defaults to git
 	ext=$([[ "$basenm" = *.* ]] && echo ".${basenm##*.}" || echo '.git')
 	if echo "$1" | grep :// >/dev/null; then
 		if [ $ext = ".git" ]; then
@@ -38,6 +39,7 @@ assert_cached(){
 	mv $TMP_DIR/tmp_arch $TMP_DIR/$basenm
 }
 
+# creates a backup of specified file
 conf_backup(){
 	[ ! -e $1 ] && return
 	num=0
@@ -58,61 +60,138 @@ list_funcs(){
 }
 
 repos(){
-	succ_echo "installing RPM Fusion repositories..."
+	# double commander is available on apt without extra steps
+	# tor browser is available without extra steps
+	succ_echo "adding telegram repository..."
+	sudo add-apt-repository ppa:atareao/telegram -y
 
-	fusion_free="https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
-	fusion_nonfree="https://download1.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm"
-	assert_cached $fusion_free
-	assert_cached $fusion_nonfree
-	fusion_free_base=$(basename $fusion_free)
-	fusion_nonfree_base=$(basename $fusion_nonfree)
-
-	sudo dnf install $TMP_DIR/$fusion_free_base $TMP_DIR/$fusion_nonfree_base -y
-	succ_echo "installing third-party repositories..."
-	sudo dnf install fedora-workstation-repositories -y
-	succ_echo "adding double commander repository..."
-	sudo dnf config-manager --add-repo https://download.opensuse.org/repositories/home:Alexx2000/Fedora_${_FVER}/home:Alexx2000.repo
-	succ_echo "adding tor repository..."
-	cat << EOF | sudo tee /etc/yum.repos.d/Tor.repo
-[tor]
-name=Tor for Fedora \$releasever - \$basearch
-baseurl=https://rpm.torproject.org/fedora/\$releasever/\$basearch
-enabled=1
-gpgcheck=1
-gpgkey=https://rpm.torproject.org/fedora/public_gpg.key
-cost=100
-EOF
 	succ_echo "adding vs-codium repository..."
-	sudo rpmkeys --import https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/-/raw/master/pub.gpg
-	printf "[gitlab.com_paulcarroty_vscodium_repo]\nname=download.vscodium.com\nbaseurl=https://download.vscodium.com/rpms/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/-/raw/master/pub.gpg\nmetadata_expire=1h" | sudo tee /etc/yum.repos.d/vscodium.repo
-	echo ""
+	wget -qO - https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/raw/master/pub.gpg \
+    	| gpg --dearmor \
+    	| sudo dd of=/usr/share/keyrings/vscodium-archive-keyring.gpg
+	echo 'deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/vscodium-archive-keyring.gpg] https://download.vscodium.com/debs vscodium main' \
+    	| sudo tee /etc/apt/sources.list.d/vscodium.list
+	
+	succ_echo "adding xtradeb repository..."
+	sudo add-apt-repository ppa:xtradeb/apps -y
+
+	sudo apt update -y
+}
+
+debloat_ubuntu() {
+	disable_unattended_upgrades
+	disable_ubuntu_telemetry
+	remove_snaps
+}
+
+disable_unattended_upgrades() {
+	succ_echo "disabling unattended upgrades..."
+	sudo apt remove -y unattended-upgrades
+	sudo apt-mark hold unattended-upgrades
+}
+
+# snaps are bad
+remove_snaps() {
+	succ_echo "removing snaps..."
+	clear_error_handlers
+	i=0
+	wc_prev=0
+	while true; do
+		list=$(LANG=C snap list)
+		wc_cur=$(echo "$list" | wc -l)
+		if [ "$wc_prev" = "$wc_cur" ]; then
+			succ_echo "nothing has been removed since previous attempt..."
+			break
+		fi
+		wc_prev=$wc_cur
+		succ_echo -e "\t attempt $i at removing snaps..."
+		echo "$list" | while read snapname ver rev trk pub notes; do
+			if [ "$ver" = "Version" ] || [ "$ver" = "" ] || [ "$ver" = "snaps" ]; then continue; fi
+			sudo snap remove "$snapname"
+		done
+		((++i))
+	done
+	setup_error_handlers
+	succ_echo "removing snapd..."
+	# it seems it tries to also downgrade firefox at the same time (snap stub to normal deb)
+	sudo apt autoremove -y --purge --allow-downgrades snapd gnome-software-plugin-snap
+	# may have to reinstall ubuntu store with sudo apt install gnome-software
+	sudo apt-mark hold snapd
+	succ_echo "removing leftover snap directories..."
+	rm -rf ~/snap
+	sudo rm -rf /snap
+	sudo rm -rf /var/snap
+	sudo rm -rf /var/lib/snapd
+}
+
+# https://gist.github.com/CodeSigils/974abb61becf435c857b55e925f12780
+disable_ubuntu_telemetry() {
+	tag="# disable-telemetry"
+	if ! has_tag /etc/hosts "$tag"; then
+		succ_echo "rerouting telemetry requests..."
+		echo $tag | sudo tee -a /etc/hosts
+		echo 127.0.0.1 www.metrics.ubuntu.com | sudo tee -a /etc/hosts
+		echo 127.0.0.1 metrics.ubuntu.com | sudo tee -a /etc/hosts
+		echo 127.0.0.1 www.popcon.ubuntu.com | sudo tee -a /etc/hosts
+		echo 127.0.0.1 popcon.ubuntu.com | sudo tee -a /etc/hosts
+	fi
 }
 
 main_packages(){
 	succ_echo "installing main apps..."
-	DNF_PACKAGES="\
-inotify-tools xmlstarlet xterm tmux lynx \
-toilet cmatrix sl vim-common \
-firefox chromium steam gimp krita \
-vlc kate neofetch java-17-openjdk-devel \
-java-11-openjdk-devel doublecmd-qt tor \
-python3-tools ddd graphviz filelight discord \
-telegram-desktop python3-pip torbrowser-launcher \
-qtcreator fish inxi cpu-x sqlitebrowser wireshark \
-codium okteta rubygems strace keepassxc \
-audacity clementine ffmpegthumbnailer \
-gperftools valgrind perf hotspot iperf3 \
-kchmviewer \
-"
+	# batcat is just bat in package list
+	# qdbusviewer comes from qttools5-dev-tools
+	# fastfetch isn't available in apt, hyfetch is
 
-	sudo dnf install obs-studio -y --allowerasing
-	sudo dnf install $DNF_PACKAGES -y
-	succ_echo "installing pip..."
-	python3 -m pip install --upgrade pip
+	# TODO:
+	# no gperftools, python3-tools in ubuntu
+	# how to install kvm and virtual manager
+	MAIN_PACKAGES="\
+inotify-tools xmlstarlet xterm tmux lynx bat \
+toilet cmatrix sl vim-common neovim \
+firefox chromium steam gimp krita \
+vlc kate hyfetch openjdk-17-jdk \
+openjdk-11-jdk openjdk-21-jdk \
+ddd graphviz filelight \
+python3-pip pipx npm \
+qtcreator fish inxi cpu-x sqlitebrowser \
+okteta rubygems strace keepassxc \
+audacity clementine ffmpegthumbnailer \
+valgrind hotspot \
+kchmviewer xdotool xautomation obs-studio \
+device-tree-compiler u-boot-tools \
+tldr sshpass nnn \
+linux-tools-common linux-tools-generic \
+tor obfs4proxy \
+rar unrar autokey-qt \
+qttools5-dev-tools iperf3 wireshark yt-dlp \
+"
+	# possibly requires additional repos depending on distro
+	REPO_PACKAGES="\
+telegram codium doublecmd-qt torbrowser-launcher \
+"
+	# TODO: figure out discord
+
+	succ_echo "installing main packages..."
+	sudo DEBIAN_FRONTEND=noninteractive apt install $MAIN_PACKAGES -y
+
+	succ_echo "installing packages behind thirdparty repos..."
+	sudo DEBIAN_FRONTEND=noninteractive apt install $REPO_PACKAGES -y
+
+	succ_echo "installing npm packages..."
+	sudo npm install -g http-proxy-to-socks
+
 	succ_echo "installing virtualenv..."
-	pip3 install --user virtualenv
+	sudo apt install -y python3-virtualenv
+
 	succ_echo "installing tmuxinator ruby gem..."
-	gem install tmuxinator
+	sudo gem install tmuxinator
+}
+
+# upgrades all system packages and repositories
+full_upgrade() {
+	sudo apt update -y
+	sudo apt upgrade -y
 }
 
 layouts(){
@@ -125,40 +204,34 @@ layouts(){
 	kwriteconfig5 --file kxkbrc --group Layout --key Options 'grp:lalt_lshift_toggle'
 }
 
-numlock(){
-	succ_echo "enabling numlock on startup..."
-	sudo sed -i '/\[General\]/a Numlock=on' /etc/sddm.conf
-	# 0 means on, that's so awesome...
-	kwriteconfig5 --file kcminputrc --group Keyboard --key NumLock '0'
-}
-
-wallpaper(){
+change_wallpaper(){
+	wallpaper_target_dir="$SYSTEM_PICS_PATH"
 	succ_echo "changing wallpaper..."
-	mkdir -p ~/Pictures/wallpapers
-	sudo cp $WALLP $WALLP_TARG
-	sudo chmod 777 $WALLP_TARG
-	rm -f ~/Pictures/wallpapers/$WALLP_BASE
-	ln -s $WALLP_TARG ~/Pictures/wallpapers/
-	qdbus org.kde.plasmashell /PlasmaShell evaluateScript "$(cat wallp-script.js | envsubst)"
+	mkdir -p "$HOME/Pictures/wallpapers/"
+	i=0
+	wallpapers_array_json_string=""
+	for f in "${WALLPAPER_ARRAY[@]}"; do
+		wallpaper_basename=$(basename "$f")
+		wallpaper_target_path="$wallpaper_target_dir/$wallpaper_basename"
+		sudo cp "$f" "$wallpaper_target_path"
+		sudo chmod 777 "$wallpaper_target_path"
+		wallpaper_home_path="$HOME/Pictures/wallpapers/$wallpaper_basename"
+		ln -sf "$wallpaper_target_path" "$wallpaper_home_path"
+		if [ $i = 0 ]; then
+			wallpapers_array_json_string="'$wallpaper_home_path'"
+		else
+			wallpapers_array_json_string="$wallpapers_array_json_string, '$wallpaper_home_path'"
+		fi
+		((++i))
+	done
+	wallpapers_array_json_string=$(echo "\[$wallpapers_array_json_string\]" | sed "s|'|\"|g")
+	script_contents=$(cat wallpaper-script.js | sed "s|@WALLPAPER_ARRAY@|$wallpapers_array_json_string|g")
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$script_contents"
 }
 
-kicker(){
+kickoff_to_kicker(){
 	succ_echo "replacing kickoff widget with kicker..."
-	qdbus org.kde.plasmashell /PlasmaShell evaluateScript "$(<kicker-script.js)"
-	
-	UNNECESSARY_ARR=(\
-		applications:org.kde.dolphin.desktop \
-		applications:org.kde.konsole.desktop \
-		applications:org.kde.kontact.desktop \
-		preferred://browser \
-		)
-	succ_echo "unlinking unnecessary resources from favourites:"
-	for res in ${UNNECESSARY_ARR[*]}
-	do
-		succ_echo -e "\t $res"
-		qdbus org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
-			"org.kde.plasma.favorites.applications" "$res" ":any"
-	done
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(<kicker-script.js)"
 }
 
 splash_theme(){
@@ -175,13 +248,27 @@ splash_theme(){
 	kwriteconfig5 --file ksplashrc --group KSplash --key Theme "${SPLASH_BASE}"
 }
 
+# https://fedoraproject.org/wiki/GRUB_2
+grub_theme(){
+	succ_echo 'installing grub theme...'
+	assert_cached $GRUB_THEME_REPO
+	pushd $PWD
+	grub_dir_name=$(basename $GRUB_THEME_REPO)
+	cd $TMP_DIR/$grub_dir_name/Sleek\ theme-dark
+	echo -e "\nn\n" | sudo ./install.sh
+	popd
+}
+
 sddm_bg(){
 	succ_echo "setting sddm background..."
-	sudo cp $LOCKS $LOCKS_TARG
-	sudo chmod 777 $LOCKS_TARG
-	rm -f ~/Pictures/wallpapers/$LOCKS_BASE
-	ln -s $LOCKS_TARG ~/Pictures/wallpapers/
-	sudo sed -i "s/^background=.*/background=$LOCKSE_TARG/g" /usr/share/sddm/themes/01-breeze-fedora/theme.conf.user
+	sudo cp $LOCK_SCREEN_PIC $LOCK_SCREEN_PIC_TARGET_PATH
+	sudo chmod 777 $LOCK_SCREEN_PIC_TARGET_PATH
+	rm -f ~/Pictures/wallpapers/$LOCK_SCREEN_PIC_NAME
+	ln -sf $LOCK_SCREEN_PIC_TARGET_PATH ~/Pictures/wallpapers/
+	sudo sed -i "s/^background=.*/background=$LOCK_SCREEN_PIC_TARGET_PATH_ESCAPED/g" /usr/share/sddm/themes/breeze/theme.conf
+	succ_echo "changing sddm theme to breeze..."
+	sudo touch /etc/sddm.conf.d/kde_settings.conf
+	sudo sudo kwriteconfig5 --file /etc/sddm.conf.d/kde_settings.conf --group Theme --key Current "breeze"
 }
 
 sddm_cursor(){
@@ -190,8 +277,8 @@ sddm_cursor(){
 }
 
 sddm_tm_fmt(){
-	succ_echo "changing sddm time format..."
-	sudo sed -i "s/Qt.formatTime(timeSource.data\[\"Local\"\]\[\"DateTime\"\])/Qt.formatTime(timeSource.data\[\"Local\"\]\[\"DateTime\"\], \"hh:mm:ss\")/g" /usr/share/sddm/themes/01-breeze-fedora/components/Clock.qml
+	succ_echo "changing sddm time format to also show seconds..."
+	sudo sed -i "s/Qt.formatTime(timeSource.data\[\"Local\"\]\[\"DateTime\"\])/Qt.formatTime(timeSource.data\[\"Local\"\]\[\"DateTime\"\], \"hh:mm:ss\")/g" /usr/share/sddm/themes/breeze/components/Clock.qml
 }
 
 sddm_tweaks(){
@@ -202,7 +289,7 @@ sddm_tweaks(){
 
 lock_bg(){
 	succ_echo "changing lock screen background..."
-	kwriteconfig5 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.image --group General --key Image "$LOCKS_TARG"
+	kwriteconfig5 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.image --group General --key Image "$LOCK_SCREEN_PIC_TARGET_PATH"
 }
 
 konsole_theme(){
@@ -213,24 +300,14 @@ konsole_theme(){
 	kwriteconfig5 --file konsolerc --group 'Desktop Entry' --key DefaultProfile "$(basename $KONSOLE_PROFILE)"
 }
 
-konsole_toolbars(){
-	succ_echo "disabling konsole toolbars..."
-
-	# substituting xml files no longer works, they are just renamed to .backup files,
-	# just change state and hope that this blob doesn't contain something dangerously
-	# outdated, the next step is to switch to some other terminal
-	NO_TOOLSBARS_STATE="AAAA/wAAAAD9AAAAAQAAAAAAAAAAAAAAAPwCAAAAAvsAAAAiAFEAdQBpAGMAawBDAG8AbQBtAGEAbgBkAHMARABvAGMAawAAAAAA/////wAAAXwBAAAD+wAAABwAUwBTAEgATQBhAG4AYQBnAGUAcgBEAG8AYwBrAAAAAAD/////AAABFQEAAAMAAAOPAAACKAAAAAQAAAAEAAAACAAAAAj8AAAAAQAAAAIAAAACAAAAFgBtAGEAaQBuAFQAbwBvAGwAQgBhAHIAAAAAAP////8AAAAAAAAAAAAAABwAcwBlAHMAcwBpAG8AbgBUAG8AbwBsAGIAYQByAAAAAAD/////AAAAAAAAAAA="
-	kwriteconfig5 --file konsolerc --group MainWindow --key State "$NO_TOOLSBARS_STATE"
-}
-
 konsole_tweaks(){
 	konsole_theme
-	konsole_toolbars
+	# in kubuntu no toolbars are shown by default
 }
 
 clock_tweak(){
 	succ_echo "changing digital clock datetime format..."
-	qdbus org.kde.plasmashell /PlasmaShell evaluateScript "$(cat date-format-script.js)"
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(cat date-format-script.js)"
 }
 
 locale_tweak(){
@@ -246,22 +323,22 @@ cursor_tweak(){
 
 gtk_theme_tweak(){
 	succ_echo "changing gtk theme..."
-	qdbus org.kde.GtkConfig /GtkConfig setGtkTheme 'Breeze'
+	$QDBUS_BIN org.kde.GtkConfig /GtkConfig setGtkTheme 'Breeze'
 }
 
 showdesktop_tweak(){
 	succ_echo "changing show desktop to minimize..."
-	qdbus org.kde.plasmashell /PlasmaShell evaluateScript "$(cat minimize-scipt.js)"
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(cat minimize-scipt.js)"
 }
 
 panel_reorder_tweak(){
 	succ_echo "changing panel applets order..."
-	qdbus org.kde.plasmashell /PlasmaShell evaluateScript "$(cat reorder-script.js)"
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(cat reorder-script.js)"
 }
 
 preview_delay_tweak(){
 	succ_echo "changing tooltip delay..."
-	# i guess that's the closest i can get to tooltip on click
+	# I guess that's the closest I can get to tooltip on click
 	kwriteconfig5 --file ~/.config/plasmarc --group PlasmaToolTips --key Delay 250
 }
 
@@ -283,51 +360,64 @@ kdewallet_tweak(){
 }
 
 shell_prompt_format(){
-	succ_echo "changing shell prompt format..."
-	TextReset="\e[0m"
-	Gray="\e[00;37m"
-	BoldCyan="\e[01;36m"
-	White="\e[01;37m"
-	BoldBlue="\e[01;34m"
-	BoldGreen="\e[01;32m"
-	PS1="\n\[${BoldGreen}\]\u\[${TextReset}\]\[${Gray}\]@\[${TextReset}\]\[${BoldBlue}\]\h\[${TextReset}\]\[${Gray}\] \t \[${TextReset}\]\[${BoldCyan}\]\w\[${TextReset}\]\[${White}\] \[${TextReset}\]\n$ "
-	sed -i "s/^PS1=.*//g" ~/.bashrc
-	echo "PS1=\"$PS1\"" | tee -a ~/.bashrc
-	sed -i "s/^unset command_not_found_handle*//g" ~/.bashrc
-	echo "unset command_not_found_handle" | tee -a ~/.bashrc
+	targ_file="$HOME/.bashrc.d/ps1"
+	mkdir -p $(dirname $targ_file)
+	if [ ! -e "$targ_file" ]; then
+		succ_echo "changing shell prompt format..."
+		TextReset="\e[0m"
+		Gray="\e[00;37m"
+		BoldCyan="\e[01;36m"
+		White="\e[01;37m"
+		BoldBlue="\e[01;34m"
+		BoldGreen="\e[01;32m"
+		PS1="\n\[${BoldGreen}\]\u\[${TextReset}\]\[${Gray}\]@\[${TextReset}\]\[${BoldBlue}\]\h\[${TextReset}\]\[${Gray}\] \t \[${TextReset}\]\[${BoldCyan}\]\w\[${TextReset}\]\[${White}\] \[${TextReset}\]\n$ "
+		echo "export PS1=\"$PS1\"" > $targ_file
+		chmod +x $targ_file
+	fi
 }
 
 screensaving_tweaks(){
 	succ_echo "changing screensaving and screen locking behaviour..."
+	# disable autolock when sleeping and on timeout
 	kwriteconfig5 --file kscreenlockerrc --group Daemon --key Autolock --type bool 0
-	kwriteconfig5 --file powermanagementprofilesrc --group AC --group DPMSControl --key idleTime "600"
-	kwriteconfig5 --file powermanagementprofilesrc --group AC --group SuspendSession --key idleTime "1800000"
-	kwriteconfig5 --file powermanagementprofilesrc --group AC --group SuspendSession --key suspendThenHibernate --type bool 0
-	kwriteconfig5 --file powermanagementprofilesrc --group AC --group SuspendSession --key suspendType "1"
-	# maybe make its own func later
+	kwriteconfig5 --file kscreenlockerrc --group Daemon --key LockOnResume --type bool 0
 	# shutdown on powerbtn press
 	kwriteconfig5 --file powermanagementprofilesrc --group AC --group HandleButtonEvents --key powerButtonAction "8"
+	# dim screen after 10 mins
+	kwriteconfig5 --file powermanagementprofilesrc --group AC --group DPMSControl --key idleTime "600"
+	# would you look at that, it's in seconds now
+	# suspend session after 3 hours
+	kwriteconfig5 --file powermanagementprofilesrc --group AC --group SuspendSession --key idleTime "10800000"
+	kwriteconfig5 --file powermanagementprofilesrc --group AC --group SuspendSession --key suspendThenHibernate --type bool 0
+	kwriteconfig5 --file powermanagementprofilesrc --group AC --group SuspendSession --key suspendType "1"
+}
+
+session_tweaks(){
+	succ_echo "changing session to start empty..."
+	kwriteconfig5 --file ksmserverrc --group General --key loginMode "emptySession"
+	succ_echo "disabling logout confirmations..."
+	kwriteconfig5 --file ksmserverrc --group General --key confirmLogout --type bool 0
 }
 
 visual(){
-	numlock
 	layouts
 	locale_tweak
-	wallpaper
+	change_wallpaper
 	clock_tweak
-	kicker
+	kickoff_to_kicker
 	showdesktop_tweak
 	panel_reorder_tweak
 	gtk_theme_tweak
 	sddm_tweaks
 	splash_theme
+	grub_theme
 	screensaving_tweaks
 	lock_bg
 	cursor_tweak
 	konsole_tweaks
 	preview_delay_tweak
 	user_avatar_tweak
-	shell_prompt_format
+	session_tweaks
 }
 
 rar_unrar(){
@@ -349,13 +439,16 @@ rar_unrar(){
 # https://github.com/autokey/autokey
 autokey(){
 	succ_echo "Installing autokey..."
-	if pip freeze | grep autokey >/dev/null; then
+	# http://stackoverflow.com/questions/61285415/ddg#62510708
+	sudo apt install build-essential libdbus-glib-1-dev libgirepository1.0-dev
+	if pipx list | grep autokey >/dev/null; then
 		succ_echo "autokey is already installed, skipping..."
 		return
 	fi
-	pip3 install autokey
-	pip3 install qscintilla pyqt5
-	sudo dnf install wmctrl -y
+	pipx install autokey
+	pipx inject autokey qscintilla pyqt5
+	pipx inject autokey dbus-python pyasyncore
+	sudo apt install wmctrl -y
 }
 
 ghidra(){
@@ -372,9 +465,10 @@ ghidra(){
 		succ_echo "ghidra is already installed, skipping..."
 		return
 	fi
-	cp -r $TMP_DIR/$GHIDRA_ZIP_BASENAME/$GHIDRA_BASENAME ~/Apps/
 	export GHIDRA_PATH=$HOME/Apps/$GHIDRA_BASENAME
+	mkdir -p ~/.local/share/applications
 	cat $GHIDRA_TEMPL | envsubst > ~/.local/share/applications/$(basename $GHIDRA_TEMPL)
+	cp -r $TMP_DIR/$GHIDRA_ZIP_BASENAME/$GHIDRA_BASENAME ~/Apps/
 }
 
 umlet(){
@@ -388,16 +482,15 @@ umlet(){
 	fi
 	cp -r $TMP_DIR/$UMLET_ZIP_BASE/$UMLET_BASE ~/Apps/
 	
-	JAVA_DIR=/usr/lib/jvm/java-11-openjdk
 	EXECP=$(echo $HOME/Apps/$UMLET_BASE/umlet.sh | sed 's|/|\\/|g')
 	sed -i "s/^Exec=.*/Exec=$EXECP/g" $HOME/Apps/$UMLET_BASE/umlet.desktop
 	
 	IMGP=$(echo $HOME/Apps/$UMLET_BASE/img/umlet_logo.png | sed 's|/|\\/|g')
 	sed -i "s/^Icon=.*/Icon=$IMGP/g" $HOME/Apps/$UMLET_BASE/umlet.desktop
 	
+	mkdir -p ~/.local/share/applications
 	cp ~/Apps/$UMLET_BASE/umlet.desktop ~/.local/share/applications/
 	chmod +x ~/Apps/$UMLET_BASE/umlet.sh
-	sed -i "/^_UMLET_HOME=.*/i export JAVA_HOME=$JAVA_DIR" $HOME/Apps/$UMLET_BASE/umlet.sh
 }
 
 eclipse_jdt(){
@@ -414,14 +507,15 @@ eclipse_jdt(){
 	export ECLIPSE_EXEC=$HOME/Apps/$ECLIPSE_BASE/eclipse
 	export ECLIPSE_ICON=$HOME/Apps/$ECLIPSE_BASE/icon.xpm
 	chmod +x $ECLIPSE_EXEC
+	mkdir -p ~/.local/share/applications
 	cat $ECLIPSE_TEMPL | envsubst > ~/.local/share/applications/$(basename $ECLIPSE_TEMPL)
 }
 
-# stuff that is more than just 'dnf install'
+# stuff that can't just be installed using package manager
 app_packages(){
 	mkdir -p ~/Apps
-	rar_unrar
-	autokey
+	# rar and unrar are in apt # rar_unrar
+	# autokey in in apt for ubuntu # autokey
 	ghidra
 	umlet
 	eclipse_jdt
@@ -434,8 +528,12 @@ brief_launch(){
 	$@ &
 	BRIEF_PID=$!
 	sleep ${BRIEF_SLEEP}s
+	# firefox gives errors when finalized with SIGTERM
+	# TODO: a better workaround
+	clear_error_handlers
 	kill $BRIEF_PID > /dev/null
 	wait $BRIEF_PID
+	setup_error_handlers
 }
 
 # might be unfinished
@@ -445,19 +543,42 @@ file_associations_tweak(){
 	cp $DEFAULT_APPS ~/.config/
 	succ_echo "updating system cache..."
 	kbuildsycoca5
+	# otherwise preferred://browser is undefined until manually selected in default applications
+	xdg-settings set default-web-browser firefox.desktop
 }
 
 icontasks_tweak(){
 	succ_echo "changing pinned apps in taskbar..."
-	qdbus org.kde.plasmashell /PlasmaShell evaluateScript "$(<icontasks-script.js)"
+	$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(<icontasks-script.js)"
+}
+
+screen_edge_tweaks() {
+	succ_echo "disabling screen edge actions..."
+	# should be unset but setting to empty seems to do the trick
+	kwriteconfig5 --file kwinrc --group ElectricBorders --key TopLeft ''
+	succ_echo "disabling screen edge barrier..."
+	kwriteconfig5 --file kwinrc --group EdgeBarrier --key CornerBarrier --type bool 0
+	kwriteconfig5 --file kwinrc --group EdgeBarrier --key EdgeBarrier --type int 0
 }
 
 postinstall_cleanup(){
-	succ_echo "unlinking kate from favourites..."
-	qdbus org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
-		"org.kde.plasma.favorites.applications" "org.kde.kate.desktop" ":any"
-	succ_echo "linking system monitor to favorites..."
-	qdbus org.kde.ActivityManager /ActivityManager/Resources/Linking LinkResourceToActivity \
+	UNNECESSARY_ARR=(\
+		applications:org.kde.dolphin.desktop \
+		applications:org.kde.konsole.desktop \
+		applications:org.kde.kontact.desktop \
+		preferred://browser \
+		applications:org.kde.kate.desktop \
+		org.kde.kwrite.desktop \
+	)
+	succ_echo "unlinking unnecessary resources from favourites:"
+	for res in ${UNNECESSARY_ARR[*]}
+	do
+		succ_echo -e "\t $res"
+		$QDBUS_BIN org.kde.ActivityManager /ActivityManager/Resources/Linking UnlinkResourceFromActivity \
+			"org.kde.plasma.favorites.applications" "$res" ":any"
+	done
+	succ_echo "adding system monitor to favorites..."
+	$QDBUS_BIN org.kde.ActivityManager /ActivityManager/Resources/Linking LinkResourceToActivity \
 		"org.kde.plasma.favorites.applications" "applications:org.kde.plasma-systemmonitor" ":any"
 	succ_echo "removing gambas3 desktop file..."
 	sudo rm -f /usr/share/applications/gambas3.desktop
@@ -473,12 +594,29 @@ autologin_tweak(){
 	sudo kwriteconfig5 --file /etc/sddm.conf.d/kde_settings.conf --group Autologin --key User "$USER"
 }
 
+# enable configuration fragments for bash
+bash_confs() {
+	if ! has_tag ~/.bashrc has-bashrcd; then
+		cat >> ~/.bashrc << EOF
+# has-bashrcd
+if [ -d ~/.bashrc.d ]; then
+    for rc in ~/.bashrc.d/*; do
+        if [ -f "\$rc" ]; then
+            . "\$rc"
+        fi
+    done
+fi
+unset rc
+EOF
+	fi
+}
+
 doublecmd_confs(){
 	succ_echo 'changing doublecmd configs...'
 	DCMD_CONF=$HOME/.config/doublecmd/doublecmd.xml
 	while ! ls $DCMD_CONF &>/dev/null; do
 		succ_echo "doublecmd didn't yet generate config file, launching it..."
-		brief_launch doublecmd-qt
+		brief_launch doublecmd
 	done
 	conf_backup $DCMD_CONF
 	xmlstarlet ed --inplace \
@@ -517,6 +655,7 @@ codium_confs(){
 	codium --install-extension ms-vscode.hexeditor
 	codium --install-extension llvm-vs-code-extensions.vscode-clangd
 	codium --install-extension ms-python.python
+	codium --install-extension yocto-project.yocto-bitbake
 
 	succ_echo "changing vs-codium user settings..."
 	CODIUM_CONF=~/.config/VSCodium/User/settings.json
@@ -531,12 +670,12 @@ desktop_icons() {
 	succ_echo "populating desktop with links..."
 	cp -n $TRASH_DESKTOP ~/Desktop/
 	rm -f ~/Desktop/{$USER,root}
-	ln -s $HOME ~/Desktop/$USER
-	ln -s / ~/Desktop/root
+	ln -sf $HOME ~/Desktop/$USER
+	ln -sf / ~/Desktop/root
 	ATTEMPTS=5
-	DESKTOP_ID=$(qdbus org.kde.plasmashell /PlasmaShell evaluateScript "print(desktops()[0].id)")
+	DESKTOP_ID=$($QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "print(desktops()[0].id)")
 	while [ $ATTEMPTS -gt 0 ]; do
-		qdbus org.kde.plasmashell /PlasmaShell evaluateScript "$(cat deskpos-script.js)"
+		$QDBUS_BIN org.kde.plasmashell /PlasmaShell evaluateScript "$(cat deskpos-script.js)"
 		# the config isn't adjusted fast enough after creating links
 		# after it ajdusts it can overwrite changes made by plasma script
 		sleep 2
@@ -565,6 +704,41 @@ firefox_confs() {
 	cp $FIREFOX_SETTINGS $def_prof/
 }
 
+has_tag() {
+	file=$1
+	tag=$2
+	tag_contents=$(grep "$tag" < $file)
+	if [ -z "$tag_contents" ]; then
+		return 1
+	fi
+	return 0
+}
+
+tmux_confs() {
+	succ_echo "Adding tmux autolaunch..."
+	targ_file="$HOME/.bashrc.d/bash-tmux-tweak"
+	mkdir -p $(dirname $targ_file)
+	if [ ! -e "$targ_file" ]; then
+		# https://unix.stackexchange.com/questions/43601/how-can-i-set-my-default-shell-to-start-up-tmux
+		cat >> $targ_file << EOF
+# bash-tmux-tweak
+if command -v tmux &> /dev/null && [ -n "\$PS1" ] && [[ ! "\$TERM" =~ screen ]] && [[ ! "\$TERM" =~ tmux ]] && [ -z "\$TMUX" ]; then
+  tmux
+fi
+EOF
+		chmod +x $targ_file
+	fi
+	succ_echo "Adding extra tmux configuration..."
+	targ_file="$HOME/.tmux.conf"
+	tmux_tag="#tmux-tweak"
+	if [ ! -e "$targ_file" ] || ! has_tag $targ_file $tmux_tag; then
+		cat >> ~/.tmux.conf << EOF
+$tmux_tag
+set -g display-panes-time 3000
+EOF
+	fi
+}
+
 # also handles stuff that depends on certain things being installed
 main_configs(){
 	file_associations_tweak
@@ -572,39 +746,30 @@ main_configs(){
 	postinstall_cleanup
 	autologin_tweak
 	kdewallet_tweak
+	screen_edge_tweaks
 
+	bash_confs
 	doublecmd_confs
 	desktop_icons
 	codium_confs
 	firefox_confs
+	tmux_confs
+	shell_prompt_format
 	
 	succ_echo "adding user to wireshark group..."
+	echo "y" | sudo dpkg-reconfigure -f readline wireshark-common
 	sudo usermod -aG wireshark $USER
+
+	succ_echo "reconfiguring iperf3..."
+	echo "n" | sudo dpkg-reconfigure -f readline iperf3
 }
 
-pip_pkg_update(){
-	succ_echo "updating pip packages..."
-	# https://stackoverflow.com/questions/2720014/how-to-upgrade-all-python-packages-with-pip
-	# pip list --outdated --format=freeze | grep -v '^\-e' | cut -d = -f 1  | xargs -n1 pip install -U
-	# https://discuss.python.org/t/pip-22-3-list-list-format-freeze-can-not-be-used-with-the-outdated-option/20061/2
-	PIP_PREREQUISITES="\
-meson dbus-devel glib2-devel python3-devel cairo cairo-devel gobject-introspection-devel \
-cairo-gobject-devel libcurl-devel openssl-devel \
+extra_pip_pkgs() {
+	PIP_PKGS="\
+spotdl \
 "
-
-	sudo dnf install $PIP_PREREQUISITES -y
-	ATTEMPTS=5
-	while [ $ATTEMPTS -gt 0 ]; do
-		pip_pkg_list=`pip list --outdated --format=json | jq -r '.[] | "\(.name)==\(.latest_version)"'`
-		if [ -z "$pip_pkg_list" ];then
-			return
-		fi
-		for pippkg in ${pip_pkg_list[*]}; do
-			pip3 install -U --user $pippkg
-		done
-		(( ATTEMPTS-- ))
-	done
-	succ_echo "some pip packages couldn't be updated..."
+	succ_echo "installing extra pip packages..."
+	pipx install ${PIP_PKGS}
 }
 
 succ_echo(){
@@ -617,37 +782,65 @@ succ_echo(){
 	echo -e "${TextReset}"
 }
 
-clean_sudo_persist(){
-	succ_echo "cleaning up sudo persist process..."
-	kill $SUDO_PERSIST_PID
+# https://unix.stackexchange.com/questions/625645/how-to-make-sudo-not-expire-while-script-is-running
+setup_sudo_persist() {
+	if [ "x$SUDO_PERSIST_PID" = "x" ]; then
+		export SUDO_PERSIST_PID="0"
+	elif [ "x$SUDO_PERSIST_PID" != "x0" ]; then
+		succ_echo "sudo persist process was already started..."
+		return 0
+	fi
+
+	succ_echo "creating sudo persist process..."
+	sudo -v
+	while sleep 60; do sudo -v; done &
+	export SUDO_PERSIST_PID=$!
 }
 
-clean_sudo_persist_err(){
+clear_sudo_persist(){
+	if [ "x$SUDO_PERSIST_PID" != "x0" ]; then
+		succ_echo "cleaning up sudo persist process..."
+		kill $SUDO_PERSIST_PID
+		export SUDO_PERSIST_PID="0"
+	fi
+}
+
+clear_sudo_persist_onerr(){
 	succ_echo "an error occurred..."
-	clean_sudo_persist
+	clear_sudo_persist
+}
+
+# https://stackoverflow.com/questions/64786/error-handling-in-bash
+setup_error_handlers() {
+	set -eE -o pipefail
+	trap clear_sudo_persist_onerr ERR
+}
+
+clear_error_handlers() {
+	set +e
+	trap - ERR
 }
 
 ############################################################
 ############################################################
 
 source ./commons.env
-#wallpaper
-export WALLP_BASE=$(basename $WALLP)
-export WALLP_TARG="/usr/share/backgrounds/$WALLP_BASE"
-# quoted
-export WALLPQ_TARG="'$HOME/Pictures/wallpapers/$WALLP_BASE'"
-# escaped
-export WALLPE_TARG=$(echo $WALLP_TARG | sed 's|/|\\/|g')
 # lock screen
-export LOCKS_BASE=$(basename $LOCKS)
-export LOCKS_TARG="/usr/share/backgrounds/$LOCKS_BASE"
-export LOCKSE_TARG=$(echo $LOCKS_TARG | sed 's|/|\\/|g')
+export SYSTEM_PICS_PATH="/usr/share/wallpapers"
+export LOCK_SCREEN_PIC_NAME=$(basename $LOCK_SCREEN_PIC)
+export LOCK_SCREEN_PIC_TARGET_PATH="$SYSTEM_PICS_PATH/$LOCK_SCREEN_PIC_NAME"
+# escaped
+export LOCK_SCREEN_PIC_TARGET_PATH_ESCAPED=$(echo $LOCK_SCREEN_PIC_TARGET_PATH | sed 's|/|\\/|g')
 
 
 source ./packages.env
 
-export _FVER=38
-echo "This script is meant for Fedora Workstation ${_FVER} KDE spin, using it on any other distro isn't guaranteed to work."
+# different from distro to distro
+export QDBUS_BIN="qdbus"
+export DEBIAN_FRONTEND="noninteractive"
+
+export _KUBUVER="24.04"
+echo "This script is meant for Kubuntu ${_KUBUVER}, using it on any other distro isn't guaranteed to work."
 echo "This script assumes a fresh install and will override certain configs."
 
 if [ $# -le 0 ]; then
@@ -657,53 +850,53 @@ if [ $# -le 0 ]; then
 	echo ""
 	echo "--packages-main, --packages-app"
 else
-	# https://unix.stackexchange.com/questions/625645/how-to-make-sudo-not-expire-while-script-is-running
-	sudo -v
-	succ_echo "creating sudo persist process..."
-	while sleep 60; do sudo -v; done &
-	export SUDO_PERSIST_PID=$!
-	
-	# https://stackoverflow.com/questions/64786/error-handling-in-bash
-	trap clean_sudo_persist_err ERR
-	
-	set -eE -o pipefail
+	setup_sudo_persist
+	setup_error_handlers
 	EXEC_FL=0
 	
 	if ! command -v git >/dev/null 2>&1; then
 		succ_echo "git isn't installed, installing it..."
-		sudo dnf install git -y
+		sudo apt install git -y
 	fi
-	if [ -z $COMMON_GIT_DIR ]; then
-		GIT_BASE=$(basename $COMMON_GIT)
+	if [ -z $COMMON_GIT_DIR_NAME ]; then
+		GIT_BASE=$(basename $COMMON_GIT_REPO)
 		GIT_BASE=${GIT_BASE%.*}
-		export COMMON_GIT_DIR=$GIT_BASE
+		export COMMON_GIT_DIR_NAME=$GIT_BASE
 		succ_echo "no git clone dir provided, assuming '${GIT_BASE}'..."
 	fi
-	if [ ! -d $COMMON_GIT_DIR ]; then
-		succ_echo "directory '$COMMON_GIT_DIR' doesn't exist, cloning it..."
-		git clone $COMMON_GIT $COMMON_GIT_DIR
+	if [ ! -d $COMMON_GIT_DIR_NAME ]; then
+		succ_echo "directory '$COMMON_GIT_DIR_NAME' doesn't exist, cloning it..."
+		git clone $COMMON_GIT_REPO $COMMON_GIT_DIR_NAME
 	fi
 
 	mkdir -p $TMP_DIR
 	
 	for i in "$@"; do
 	  case $i in
-		--all)
-		  sudo dnf update -y
+	  	--base)
+		  full_upgrade
 		  repos
+		  debloat_ubuntu
+		  main_packages
+		;;
+		--all)
+		  full_upgrade
+		  repos
+		  debloat_ubuntu
 		  main_packages
 		  app_packages
-		  pip_pkg_update
+		  extra_pip_pkgs
 		  main_configs
 		  visual
 		  succ_echo "a reboot is required for some changes to take effect..."
 		  ;;
 		--all-packages)
-		  sudo dnf update -y
+		  full_upgrade
 		  repos
+		  debloat_ubuntu
 		  main_packages
 		  app_packages
-		  pip_pkg_update
+		  extra_pip_pkgs
 		  ;;
 		--rm-cache)
 		  rm -rf $TMP_DIR
@@ -716,6 +909,7 @@ else
 		  repos
 		  ;;
 		--packages)
+		  debloat_ubuntu
 		  main_packages
 		  app_packages
 		  ;;
@@ -743,5 +937,5 @@ else
 		list_funcs
 	fi
 
-	clean_sudo_persist
+	clear_sudo_persist
 fi
