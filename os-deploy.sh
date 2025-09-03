@@ -558,6 +558,7 @@ screen_edge_tweaks() {
 	kwriteconfig5 --file kwinrc --group ElectricBorders --key TopLeft ''
 	succ_echo "disabling screen edge barrier..."
 	kwriteconfig5 --file kwinrc --group EdgeBarrier --key CornerBarrier --type bool 0
+	kwriteconfig5 --file kwinrc --group EdgeBarrier --key EdgeBarrier --type int 0
 }
 
 postinstall_cleanup(){
